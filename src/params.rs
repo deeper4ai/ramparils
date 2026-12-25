@@ -98,11 +98,22 @@ impl ParamSpace {
                     let name_part = line[..pipe_idx].trim();
                     if !name_part.contains('{') && !name_part.is_empty() {
                         let cond_str = line[pipe_idx + 1..].trim();
-                        if let Some(cond) = parse_condition_str(cond_str) {
-                            if let Some(p) = params.iter_mut().find(|p| p.name == name_part) {
-                                p.condition = Some(cond);
-                            }
-                        }
+                        let cond = parse_condition_str(cond_str)
+                            .with_context(|| format!("line {}: malformed condition '{cond_str}'", lineno + 1))?;
+                        // A condition the space cannot hold is an error, not a no-op: a
+                        // dropped condition silently makes a parameter active everywhere.
+                        let p = params.iter_mut().find(|p| p.name == name_part).with_context(|| {
+                            format!(
+                                "line {}: condition for '{name_part}', which is not defined above it",
+                                lineno + 1
+                            )
+                        })?;
+                        anyhow::ensure!(
+                            p.condition.is_none(),
+                            "line {}: second condition for '{name_part}' (only one condition per parameter is supported)",
+                            lineno + 1
+                        );
+                        p.condition = Some(cond);
                     }
                 }
                 continue;
@@ -307,6 +318,68 @@ mode {fast, slow} [fast]
 thresh {1, 2, 3} [2] | mode in {slow}
 {mode=fast, thresh=1}
 ";
+
+    fn try_parse(text: &str) -> Result<ParamSpace> {
+        let path = {
+            use std::io::Write;
+            let mut f = tempfile::NamedTempFile::new().unwrap();
+            f.write_all(text.as_bytes()).unwrap();
+            f.into_temp_path()
+        };
+        ParamSpace::from_file(path.to_str().unwrap())
+    }
+
+    #[test]
+    fn example_param_files_parse() {
+        let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("examples");
+        let mut checked = 0;
+        for dir in std::fs::read_dir(&examples).unwrap() {
+            let dir = dir.unwrap().path();
+            if !dir.is_dir() {
+                continue;
+            }
+            for file in std::fs::read_dir(&dir).unwrap() {
+                let file = file.unwrap().path();
+                let name = file.file_name().unwrap().to_string_lossy().to_string();
+                if name.starts_with("params") && name.ends_with(".txt") {
+                    ParamSpace::from_file(file.to_str().unwrap()).unwrap_or_else(|e| panic!("{name}: {e:#}"));
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    #[test]
+    fn standalone_condition() {
+        let space = parse("mode {fast, slow} [fast]\nthresh {1, 2, 3} [2]\nthresh | mode in {slow}\n");
+        let thresh = space.params.iter().find(|p| p.name == "thresh").unwrap();
+        assert!(thresh.condition.is_some());
+    }
+
+    #[test]
+    fn standalone_condition_for_undefined_param_is_an_error() {
+        let err = try_parse("mode {fast, slow} [fast]\nthresh | mode in {slow}\nthresh {1, 2} [1]\n")
+            .err()
+            .unwrap();
+        assert!(format!("{err:#}").contains("not defined above it"), "{err:#}");
+    }
+
+    #[test]
+    fn second_condition_is_an_error() {
+        let err = try_parse("mode {fast, slow} [fast]\nthresh {1, 2} [1] | mode in {slow}\nthresh | mode in {fast}\n")
+            .err()
+            .unwrap();
+        assert!(format!("{err:#}").contains("second condition"), "{err:#}");
+    }
+
+    #[test]
+    fn malformed_standalone_condition_is_an_error() {
+        let err = try_parse("mode {fast, slow} [fast]\nthresh {1, 2} [1]\nthresh | mode is {slow}\n")
+            .err()
+            .unwrap();
+        assert!(format!("{err:#}").contains("malformed condition"), "{err:#}");
+    }
 
     fn parse(text: &str) -> ParamSpace {
         let path = {

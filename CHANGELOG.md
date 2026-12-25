@@ -15,6 +15,11 @@ they describe what changed rather than what was announced at the time.
   validates `initial_config`: a missing or unknown parameter, an out-of-domain
   value or a forbidden combination is now a `RuntimeError` before the first
   evaluation, not a failure (or a silently wrong evaluation) mid-search.
+- **Paramfile conditions are no longer dropped silently.** A standalone
+  `name | parent in {...}` line for a parameter not defined above it, a
+  malformed one, or a second condition for the same parameter (which used to
+  replace the first) is now a parse error. Each of these used to leave the
+  parameter active where it should not be.
 
 ## [0.3.0] — 2026-10-29
 
