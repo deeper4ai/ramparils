@@ -1723,3 +1723,18 @@ fn checkpoint_tracker_fast_failure_must_not_collapse_the_horizon() {
          for a 5.0s horizon -- one PAR1-clamped fast failure collapsed it"
     );
 }
+
+/// A descent cut short by the deadline is not reported as a local optimum:
+/// only a round in which every neighbour reached a verdict is one.
+#[test]
+fn descent_end_distinguishes_timeout_from_local_optimum() {
+    assert_eq!(super::bls::descent_end(828, 828, false), "bls local optimum");
+    assert_eq!(
+        super::bls::descent_end(18, 828, false),
+        "bls stopped (out of time) after 18/828 neighbours,"
+    );
+    assert_eq!(
+        super::bls::descent_end(3, 828, true),
+        "bls stopped (interrupted) after 3/828 neighbours,"
+    );
+}

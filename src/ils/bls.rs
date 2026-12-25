@@ -331,15 +331,26 @@ fn submit_neighbours(ctx: &mut EvalContext, neighbors: &[Config], instances: &[(
     ctx.scheduler.submit(tasks, ctx.cache)
 }
 
-fn log_local_optimum(debug: bool, eval: &ConfigEvaluation, n_instances: usize) {
+/// Log the end of a BLS descent: a local optimum only when every neighbour of
+/// the last round was evaluated (`done == total`); otherwise the deadline or
+/// an interrupt cut the round short and the current point is merely where the
+/// search stopped.
+fn log_local_optimum(debug: bool, eval: &ConfigEvaluation, n_instances: usize, done: usize, total: usize) {
+    let what = descent_end(done, total, crate::interrupted());
     crate::debug_line(
         debug,
-        &format!(
-            "[{:8.2}s] ils: bls local optimum score={}",
-            crate::t(),
-            eval.display(n_instances)
-        ),
+        &format!("[{:8.2}s] ils: {what} score={}", crate::t(), eval.display(n_instances)),
     );
+}
+
+/// The head of [`log_local_optimum`]'s line.
+pub(super) fn descent_end(done: usize, total: usize, interrupted: bool) -> String {
+    if done >= total {
+        "bls local optimum".to_string()
+    } else {
+        let why = if interrupted { "interrupted" } else { "out of time" };
+        format!("bls stopped ({why}) after {done}/{total} neighbours,")
+    }
 }
 
 /// Per-neighbour bookkeeping for one BLS round: every neighbour in the
@@ -750,7 +761,13 @@ pub(super) fn basic_local_search(
                 steps += 1;
             }
             None => {
-                log_local_optimum(ctx.options.debug.main, &current_eval, n_instances);
+                log_local_optimum(
+                    ctx.options.debug.main,
+                    &current_eval,
+                    n_instances,
+                    round.n_done,
+                    round.n,
+                );
                 break;
             }
         }

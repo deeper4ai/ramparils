@@ -20,6 +20,11 @@ they describe what changed rather than what was announced at the time.
   malformed one, or a second condition for the same parameter (which used to
   replace the first) is now a parse error. Each of these used to leave the
   parameter active where it should not be.
+- **The debug log no longer calls a cut-short descent a local optimum.** A BLS
+  round stopped by `tuner_timeout` or an interrupt now logs
+  `bls stopped (out of time) after K/N neighbours`; `bls local optimum` is kept
+  for a round where every neighbour reached a verdict. Logging only; the search
+  is unchanged.
 
 ## [0.3.0] — 2026-10-29
 
