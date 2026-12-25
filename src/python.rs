@@ -138,6 +138,10 @@ fn run_specialize_inner(
     crate::debug_block(crate::any_debug_active(), &wrapper_version);
 
     let space = ParamSpace::from_file(&scenario.paramfile)?;
+    // The same check the CLI applies to `initial_config`: without it a strategy
+    // missing a parameter starts the search and only fails, or silently
+    // mis-evaluates, once a neighbour needs the absent value.
+    space.validate_config(&strategy)?;
     let instance_paths = scenario.instance_paths()?;
     anyhow::ensure!(!instance_paths.is_empty(), "instance list is empty");
 

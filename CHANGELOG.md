@@ -9,6 +9,13 @@ they describe what changed rather than what was announced at the time.
 
 ## [Unreleased]
 
+### Fixed
+
+- **Python `specialize()` validates the starting strategy** the way the CLI
+  validates `initial_config`: a missing or unknown parameter, an out-of-domain
+  value or a forbidden combination is now a `RuntimeError` before the first
+  evaluation, not a failure (or a silently wrong evaluation) mid-search.
+
 ## [0.3.0] — 2026-10-29
 
 Exact capping, a wrapper startup check, runhash fingerprints and opt-in
