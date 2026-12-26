@@ -20,6 +20,15 @@ they describe what changed rather than what was announced at the time.
   malformed one, or a second condition for the same parameter (which used to
   replace the first) is now a parse error. Each of these used to leave the
   parameter active where it should not be.
+- **Future-telling keeps a reference for an evaluation that finishes before
+  its checkpoint.** An incumbent whose whole evaluation ended before the
+  checkpoint matured (an easy instance set: every run done in 8 s against a
+  10 s checkpoint) used to carry no checkpoint at all, so no neighbour could
+  ever be rejected against it (`ref=none` in every `futell: checkpoint` line)
+  and future-telling silently did nothing. Its checkpoint is now the exact
+  unsolved count at the checkpoint time, known once every result is in, and
+  logged as `futell: checkpoint config solved=N complete before the
+  checkpoint`.
 - **The debug log no longer calls a cut-short descent a local optimum.** A BLS
   round stopped by `tuner_timeout` or an interrupt now logs
   `bls stopped (out of time) after K/N neighbours`; `bls local optimum` is kept

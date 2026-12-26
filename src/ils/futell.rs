@@ -266,6 +266,27 @@ impl CheckpointTracker {
         Some((self.n_total - self.solved_count) as f64)
     }
 
+    /// The checkpoint value to keep as a **reference** for later
+    /// challengers (an incumbent's or home base's own checkpoint): `score()`
+    /// when the checkpoint matured while still in flight, and otherwise --
+    /// once every result is in (`n_seen == n_total`) before it matured --
+    /// the exact unsolved count at `checkpoint_time`, which is then fully
+    /// known: every result's virtual finish is recorded, so `solved_count`
+    /// already counts exactly those solved by the checkpoint. A fast
+    /// evaluation that ends at 8s against a 10s checkpoint thus gets its
+    /// full solved count (nothing more can be solved between 8s and 10s)
+    /// instead of no reference at all, which left every later challenger
+    /// unrejectable. `None` only for an evaluation that stopped early
+    /// (capped or rejected) before its checkpoint matured. Never consulted
+    /// for a challenger's own early rejection, which needs a still-running
+    /// evaluation by definition (`score()`).
+    pub(super) fn reference_score(&self) -> Option<f64> {
+        if let Some(s) = self.score() {
+            return Some(s);
+        }
+        (self.n_seen >= self.n_total).then(|| (self.n_total - self.solved_count) as f64)
+    }
+
     /// PAR1 estimate at the checkpoint: `time_sum` (real, PAR1-contract
     /// runtimes for every result that virtually finished by
     /// `checkpoint_time`) plus `cutoff_time` for each of the remaining

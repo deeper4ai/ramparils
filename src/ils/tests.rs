@@ -834,6 +834,39 @@ fn checkpoint_tracker_par1_matches_score_on_the_same_horizon() {
 }
 
 #[test]
+fn checkpoint_tracker_reference_score_of_an_evaluation_finishing_before_maturing() {
+    // The incumbent-reference case from a real grackle run: an easy set
+    // solved in ~8s against a 10s checkpoint finishes before maturing, so
+    // `score()` is `None` -- but its solved count at the checkpoint is
+    // fully known and must serve as the reference.
+    let mut tracker = CheckpointTracker::new(2, 10.0, 10.0, 4);
+    tracker.record(0, 3.0);
+    tracker.record(1, 5.0);
+    tracker.record(2, 4.0);
+    assert_eq!(tracker.reference_score(), None, "still incomplete and not matured");
+    tracker.record(3, 10.0); // unsolved (PAR1: runtime == cutoff)
+    assert_eq!(tracker.score(), None);
+    assert_eq!(tracker.reference_score(), Some(1.0));
+}
+
+#[test]
+fn checkpoint_tracker_reference_score_counts_only_what_finished_by_the_checkpoint() {
+    // One virtual worker: finishes at 1, 3, 6, 10 -- the last solved
+    // result (finish 10 > checkpoint 5) is not solved *at the checkpoint*,
+    // so the reference is the same quantity a challenger would be judged
+    // on, not the final solved count.
+    let mut tracker = CheckpointTracker::new(1, 5.0, 10.0, 4);
+    tracker.record(0, 1.0);
+    tracker.record(1, 2.0);
+    tracker.record(2, 3.0);
+    // Fallback path stays on its own virtual chain; matured once the only
+    // bucket is busy past the horizon (6 > 5) with one instance left.
+    assert!(tracker.ready);
+    assert_eq!(tracker.score(), Some(2.0));
+    assert_eq!(tracker.reference_score(), Some(2.0), "a matured score is the reference");
+}
+
+#[test]
 fn checkpoint_tracker_finishing_before_maturing_never_reports_ready() {
     // n_total <= n_virtual: every instance gets its own idle worker, so
     // the "all workers busy > checkpoint_time" condition can only ever
@@ -1224,6 +1257,9 @@ fn future_telling_never_rejects_a_config_whose_checkpoint_never_matures() {
     assert!(evaluation.complete);
     assert_eq!(evaluation.n_done, n_instances);
     assert!((evaluation.score - 0.02).abs() < 1e-6);
+    // Finished before its checkpoint matured: still a usable reference,
+    // its exact unsolved count at the checkpoint (all solved here).
+    assert_eq!(evaluation.checkpoint, Some(0.0));
 }
 
 /// Full-pipeline wiring check, not a proof that checkpoint rejection

@@ -213,11 +213,12 @@ pub(super) struct ConfigEvaluation {
     /// evaluations' `runhash` is only informative when their `runhash_n`
     /// agree; a partial batch is measured over a different set of instances.
     pub(super) runhash_n: usize,
-    /// This evaluation's own `CheckpointTracker::score()` at whatever point
-    /// it stopped being updated (DONE.md) — `Some` only when the
-    /// checkpoint matured while genuinely still in flight; `None` when
-    /// future-telling was inactive (D3), never matured, or this evaluation
-    /// carries no checkpoint data at all (e.g. a random probe). Read by
+    /// This evaluation's own `CheckpointTracker::reference_score()` (DONE.md)
+    /// — `Some` when the checkpoint matured while still in flight, or when
+    /// the evaluation completed before it matured (then the exact unsolved
+    /// count at the checkpoint); `None` when future-telling was inactive
+    /// (D3), the evaluation stopped early before maturing, or it carries no
+    /// checkpoint data at all (e.g. a random probe). Read by
     /// `run()` at every incumbent/home-base update site to keep
     /// `incumbent_checkpoint`/`home_base_checkpoint` current.
     pub(super) checkpoint: Option<f64>,
@@ -610,7 +611,7 @@ impl NeighbourRound {
         self.mark_done(nid);
         counters::eval(false);
         let score = compute_score(&self.runtimes[nid], &self.qualities[nid], ctx.options);
-        let checkpoint = self.tracker_score(nid);
+        let checkpoint = self.trackers.as_ref().and_then(|t| t[nid].reference_score());
         let beats_current =
             !current_eval.complete || dominates(score, n_instances, current_eval.score, n_instances, ctx.options);
         if !beats_current {
@@ -1009,7 +1010,19 @@ impl SingleConfigCollector {
             compute_score(&self.runtimes, &self.qualities, ctx.options)
         };
         counters::eval(!complete);
-        let checkpoint = self.tracker.as_ref().and_then(CheckpointTracker::score);
+        let checkpoint = self.tracker.as_ref().and_then(CheckpointTracker::reference_score);
+        if complete && self.tracker.as_ref().is_some_and(|t| t.score().is_none()) {
+            if let Some(ckpt) = checkpoint {
+                crate::debug_line(
+                    ctx.options.debug.main,
+                    &format!(
+                        "[{:8.2}s] futell: checkpoint config solved={} complete before the checkpoint",
+                        crate::t(),
+                        self.runtimes.len() - ckpt as usize,
+                    ),
+                );
+            }
+        }
         ConfigEvaluation {
             score,
             complete,
