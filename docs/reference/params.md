@@ -48,6 +48,11 @@ noise_param {0.0, 0.1, 0.5} [0.1] | noise_type in {walk}
 `noise_param` is only passed to the algorithm when `noise_type = walk`. Otherwise it is omitted
 from the command line.
 
+The condition can also stand on a line of its own, `child | parent in {allowed1, allowed2}`, after
+the line that defines `child`. A parameter has at most one condition. A standalone condition for a
+parameter not defined above it, a malformed condition line, or a second condition for the same
+parameter is a parse error.
+
 Conditions resolve **transitively**: a parameter whose parent is itself conditional is inactive
 whenever the parent is, so a chain `a -> b -> c` needs no restatement of `a` in `c`'s condition.
 

@@ -167,13 +167,20 @@ ils: bls local optimum score=>2.698475 (312/473)
 It is a mean over the instances that finished first — the fastest — so it understates the true mean.
 Never compare two capped scores with each other: each covers a different, differently biased prefix.
 
+A descent that the tuner's deadline (or an interrupt) cuts short is not a local optimum, and is
+logged as stopped, with how many of the round's neighbours it got through:
+
+```text
+ils: bls stopped (out of time) after 37/120 neighbours, score=>2.698475 (312/473)
+```
+
 **Under `overall_obj: median` the cap tests a statistic the run does not score** — it always sums.
 Prefer `pruning: false` there.
 
 A run ends with an account of what the search actually got to do:
 
 ```text
-ils: summary rounds=79 searched=8 gated=71 incumbents=2 evals=2612 capped=2489 future_telling_rejected=0
+ils: summary rounds=79 searched=8 gated=71 incumbents=2 evals=2612 capped=2489 futell_rejected=0
 ```
 
 A *gated* round is one whose starting configuration was capped and which then accepted no move: the
@@ -187,9 +194,9 @@ random draw at very different rates, and a final-score comparison alone hides th
 
 ## 🔮 Future-telling
 
-An opt-in (`future_telling: true`) second, *heuristic* prune, alongside capping: while a
+An opt-in (`futell: true`) second, *heuristic* prune, alongside capping: while a
 neighbour's real per-instance results stream in, a simulated N-worker replay of what has arrived so
-far checkpoints its progress at `future_telling_checkpoint × cutoff_time`, and the neighbour is
+far checkpoints its progress at `futell_checkpoint × cutoff_time`, and the neighbour is
 rejected outright once that checkpoint is significantly worse than the incumbent's own.
 
 | | Adaptive capping | Future-telling |
@@ -199,19 +206,19 @@ rejected outright once that checkpoint is significantly worse than the incumbent
 | Typically fires | once enough real cost has accrued | potentially very early, as soon as enough *fast* results have streamed in |
 
 The simulation is deliberately decoupled from real wall-clock time and real `cores:` — it replays
-per-instance results against `future_telling_cores` *virtual* workers (list-scheduling: each result
+per-instance results against `futell_cores` *virtual* workers (list-scheduling: each result
 goes to whichever virtual worker is currently least busy, in the order real results actually arrive),
 so the checkpoint's sharpness is a free parameter independent of how many real workers this run
-happens to use. Note that a *sharper* signal (a larger `future_telling_cores`) is not free in wall
-time: every virtual worker has to individually accumulate `future_telling_checkpoint × cutoff_time`
+happens to use. Note that a *sharper* signal (a larger `futell_cores`) is not free in wall
+time: every virtual worker has to individually accumulate `futell_checkpoint × cutoff_time`
 of assigned work before the checkpoint matures, and the supply of real results feeding that is capped
-by real `cores:` — doubling `future_telling_cores` roughly doubles how many real results are needed,
+by real `cores:` — doubling `futell_cores` roughly doubles how many real results are needed,
 and so how long maturity actually takes.
 
-A checkpoint rejection is counted in the run summary's `future_telling_rejected`, separate from
+A checkpoint rejection is counted in the run summary's `futell_rejected`, separate from
 `capped` (above) — unlike a capped score, a rejected neighbour leaves no "the good one might have
 been here" trace, so treat a suspicious-looking result as a reason to re-run with
-`future_telling: false` before trusting it.
+`futell: false` before trusting it.
 
 ---
 

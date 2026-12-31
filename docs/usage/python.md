@@ -111,7 +111,9 @@ once, deterministically.
 ### ⚠️ Raises
 
 `RuntimeError` — If the scenario is invalid, the instance list is empty, the paramfile cannot
-be parsed, or the cache cannot be opened.
+be parsed, the cache cannot be opened, or `strategy` is not a valid starting configuration (a
+parameter missing or unknown, a value outside its domain, or a forbidden combination); the
+strategy is checked before the first evaluation, as the CLI checks `initial_config`.
 
 ## 🧪 Example
 
