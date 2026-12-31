@@ -15,8 +15,8 @@
         <link rel="icon" href="../favicon-de23e50b.svg">
         <link rel="shortcut icon" href="../favicon-8114d1fc.png">
         <link rel="stylesheet" href="../css/variables-8adf115d.css">
-        <link rel="stylesheet" href="../css/general-0392ca55.css">
-        <link rel="stylesheet" href="../css/chrome-fc474251.css">
+        <link rel="stylesheet" href="../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../css/chrome-d279d366.css">
         <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
 
         <!-- Fonts -->
@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "ayu";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a3d55c78.js";
+            window.path_to_searchindex_js = "../searchindex-97c11a95.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8debb082.js"></script>
@@ -209,6 +209,10 @@ noise_param {0.0, 0.1, 0.5} [0.1] | noise_type in {walk}
 </code></pre>
 <p><code>noise_param</code> is only passed to the algorithm when <code>noise_type = walk</code>. Otherwise it is omitted
 from the command line.</p>
+<p>The condition can also stand on a line of its own, <code>child | parent in {allowed1, allowed2}</code>, after
+the line that defines <code>child</code>. A parameter has at most one condition. A standalone condition for a
+parameter not defined above it, a malformed condition line, or a second condition for the same
+parameter is a parse error.</p>
 <p>Conditions resolve <strong>transitively</strong>: a parameter whose parent is itself conditional is inactive
 whenever the parent is, so a chain <code>a -&gt; b -&gt; c</code> needs no restatement of <code>a</code> in <code>c</code>’s condition.</p>
 <h2 id="-forbidden-combinations"><a class="header" href="#-forbidden-combinations">⛔ Forbidden combinations</a></h2>
@@ -335,7 +339,7 @@ parameter is active by all of them.</p>
 
         <script src="../clipboard-1626706a.min.js"></script>
         <script src="../highlight-abc7f01d.js"></script>
-        <script src="../book-c22b7243.js"></script>
+        <script src="../book-609e4cb8.js"></script>
 
         <!-- Custom JS scripts -->
         <script src="../docs/theme/sidebar-04cf861d.js"></script>

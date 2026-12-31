@@ -15,8 +15,8 @@
         <link rel="icon" href="../favicon-de23e50b.svg">
         <link rel="shortcut icon" href="../favicon-8114d1fc.png">
         <link rel="stylesheet" href="../css/variables-8adf115d.css">
-        <link rel="stylesheet" href="../css/general-0392ca55.css">
-        <link rel="stylesheet" href="../css/chrome-fc474251.css">
+        <link rel="stylesheet" href="../css/general-e96d0476.css">
+        <link rel="stylesheet" href="../css/chrome-d279d366.css">
         <link rel="stylesheet" href="../css/print-9e4910d8.css" media="print">
 
         <!-- Fonts -->
@@ -35,7 +35,7 @@
             const path_to_root = "../";
             const default_light_theme = "ayu";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "../searchindex-a3d55c78.js";
+            window.path_to_searchindex_js = "../searchindex-97c11a95.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="../toc-8debb082.js"></script>
@@ -308,10 +308,14 @@ a fraction of the ceiling and the multiplier follows.</p>
 </code></pre>
 <p>It is a mean over the instances that finished first — the fastest — so it understates the true mean.
 Never compare two capped scores with each other: each covers a different, differently biased prefix.</p>
+<p>A descent that the tuner’s deadline (or an interrupt) cuts short is not a local optimum, and is
+logged as stopped, with how many of the round’s neighbours it got through:</p>
+<pre><code class="language-text">ils: bls stopped (out of time) after 37/120 neighbours, score=&gt;2.698475 (312/473)
+</code></pre>
 <p><strong>Under <code>overall_obj: median</code> the cap tests a statistic the run does not score</strong> — it always sums.
 Prefer <code>pruning: false</code> there.</p>
 <p>A run ends with an account of what the search actually got to do:</p>
-<pre><code class="language-text">ils: summary rounds=79 searched=8 gated=71 incumbents=2 evals=2612 capped=2489 future_telling_rejected=0
+<pre><code class="language-text">ils: summary rounds=79 searched=8 gated=71 incumbents=2 evals=2612 capped=2489 futell_rejected=0
 </code></pre>
 <p>A <em>gated</em> round is one whose starting configuration was capped and which then accepted no move: the
 bound hid every neighbour, so the round produced no search. Worth reporting whenever two approaches
@@ -320,9 +324,9 @@ random draw at very different rates, and a final-score comparison alone hides th
 <hr>
 <p><a id="future-telling"></a></p>
 <h2 id="-future-telling"><a class="header" href="#-future-telling">🔮 Future-telling</a></h2>
-<p>An opt-in (<code>future_telling: true</code>) second, <em>heuristic</em> prune, alongside capping: while a
+<p>An opt-in (<code>futell: true</code>) second, <em>heuristic</em> prune, alongside capping: while a
 neighbour’s real per-instance results stream in, a simulated N-worker replay of what has arrived so
-far checkpoints its progress at <code>future_telling_checkpoint × cutoff_time</code>, and the neighbour is
+far checkpoints its progress at <code>futell_checkpoint × cutoff_time</code>, and the neighbour is
 rejected outright once that checkpoint is significantly worse than the incumbent’s own.</p>
 <div class="table-wrapper">
 <table>
@@ -337,18 +341,18 @@ rejected outright once that checkpoint is significantly worse than the incumbent
 </table>
 </div>
 <p>The simulation is deliberately decoupled from real wall-clock time and real <code>cores:</code> — it replays
-per-instance results against <code>future_telling_cores</code> <em>virtual</em> workers (list-scheduling: each result
+per-instance results against <code>futell_cores</code> <em>virtual</em> workers (list-scheduling: each result
 goes to whichever virtual worker is currently least busy, in the order real results actually arrive),
 so the checkpoint’s sharpness is a free parameter independent of how many real workers this run
-happens to use. Note that a <em>sharper</em> signal (a larger <code>future_telling_cores</code>) is not free in wall
-time: every virtual worker has to individually accumulate <code>future_telling_checkpoint × cutoff_time</code>
+happens to use. Note that a <em>sharper</em> signal (a larger <code>futell_cores</code>) is not free in wall
+time: every virtual worker has to individually accumulate <code>futell_checkpoint × cutoff_time</code>
 of assigned work before the checkpoint matures, and the supply of real results feeding that is capped
-by real <code>cores:</code> — doubling <code>future_telling_cores</code> roughly doubles how many real results are needed,
+by real <code>cores:</code> — doubling <code>futell_cores</code> roughly doubles how many real results are needed,
 and so how long maturity actually takes.</p>
-<p>A checkpoint rejection is counted in the run summary’s <code>future_telling_rejected</code>, separate from
+<p>A checkpoint rejection is counted in the run summary’s <code>futell_rejected</code>, separate from
 <code>capped</code> (above) — unlike a capped score, a rejected neighbour leaves no “the good one might have
 been here” trace, so treat a suspicious-looking result as a reason to re-run with
-<code>future_telling: false</code> before trusting it.</p>
+<code>futell: false</code> before trusting it.</p>
 <hr>
 <p><a id="iterative-deepening"></a></p>
 <h2 id="-iterative-deepening"><a class="header" href="#-iterative-deepening">📈 Iterative deepening</a></h2>
@@ -427,7 +431,7 @@ single run prohibitively slow at the start.</p>
 
         <script src="../clipboard-1626706a.min.js"></script>
         <script src="../highlight-abc7f01d.js"></script>
-        <script src="../book-c22b7243.js"></script>
+        <script src="../book-609e4cb8.js"></script>
 
         <!-- Custom JS scripts -->
         <script src="../docs/theme/sidebar-04cf861d.js"></script>

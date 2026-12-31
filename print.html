@@ -16,8 +16,8 @@
         <link rel="icon" href="favicon-de23e50b.svg">
         <link rel="shortcut icon" href="favicon-8114d1fc.png">
         <link rel="stylesheet" href="css/variables-8adf115d.css">
-        <link rel="stylesheet" href="css/general-0392ca55.css">
-        <link rel="stylesheet" href="css/chrome-fc474251.css">
+        <link rel="stylesheet" href="css/general-e96d0476.css">
+        <link rel="stylesheet" href="css/chrome-d279d366.css">
         <link rel="stylesheet" href="css/print-9e4910d8.css" media="print">
 
         <!-- Fonts -->
@@ -36,7 +36,7 @@
             const path_to_root = "";
             const default_light_theme = "ayu";
             const default_dark_theme = "navy";
-            window.path_to_searchindex_js = "searchindex-a3d55c78.js";
+            window.path_to_searchindex_js = "searchindex-97c11a95.js";
         </script>
         <!-- Start loading toc.js asap -->
         <script src="toc-8debb082.js"></script>
@@ -318,6 +318,35 @@ require Python.</p>
 <p>Dates are commit dates. Entries were reconstructed from the git history, so
 they describe what changed rather than what was announced at the time.</p>
 <h2 id="unreleased"><a class="header" href="#unreleased"><a href="https://github.com/deeper4ai/ramparils/compare/v0.3.0...HEAD">Unreleased</a></a></h2>
+<h3 id="fixed"><a class="header" href="#fixed">Fixed</a></h3>
+<ul>
+<li><strong>The algorithm reference names the future-telling options as the scenario
+spells them</strong>: <code>futell</code>, <code>futell_checkpoint</code>, <code>futell_cores</code> and the
+summary’s <code>futell_rejected</code>, not <code>future_telling*</code>, which a scenario
+silently ignores (future-telling then stays off).</li>
+<li><strong>Python <code>specialize()</code> validates the starting strategy</strong> the way the CLI
+validates <code>initial_config</code>: a missing or unknown parameter, an out-of-domain
+value or a forbidden combination is now a <code>RuntimeError</code> before the first
+evaluation, not a failure (or a silently wrong evaluation) mid-search.</li>
+<li><strong>Paramfile conditions are no longer dropped silently.</strong> A standalone
+<code>name | parent in {...}</code> line for a parameter not defined above it, a
+malformed one, or a second condition for the same parameter (which used to
+replace the first) is now a parse error. Each of these used to leave the
+parameter active where it should not be.</li>
+<li><strong>Future-telling keeps a reference for an evaluation that finishes before
+its checkpoint.</strong> An incumbent whose whole evaluation ended before the
+checkpoint matured (an easy instance set: every run done in 8 s against a
+10 s checkpoint) used to carry no checkpoint at all, so no neighbour could
+ever be rejected against it (<code>ref=none</code> in every <code>futell: checkpoint</code> line)
+and future-telling silently did nothing. Its checkpoint is now the exact
+unsolved count at the checkpoint time, known once every result is in, and
+logged as <code>futell: checkpoint config solved=N complete before the checkpoint</code>.</li>
+<li><strong>The debug log no longer calls a cut-short descent a local optimum.</strong> A BLS
+round stopped by <code>tuner_timeout</code> or an interrupt now logs
+<code>bls stopped (out of time) after K/N neighbours</code>; <code>bls local optimum</code> is kept
+for a round where every neighbour reached a verdict. Logging only; the search
+is unchanged.</li>
+</ul>
 <h2 id="030--2026-10-29"><a class="header" href="#030--2026-10-29"><a href="https://github.com/deeper4ai/ramparils/compare/v0.2.0...v0.3.0">0.3.0</a> — 2026-10-29</a></h2>
 <p>Exact capping, a wrapper startup check, runhash fingerprints and opt-in
 checkpoint early rejection.</p>
@@ -512,7 +541,7 @@ run against it; that alias is now removed — <code>futell*</code> is the only
 spelling <code>Scenario</code>, the Python bindings, and the run summary’s
 <code>futell_rejected</code> counter accept.</li>
 </ul>
-<h3 id="fixed"><a class="header" href="#fixed">Fixed</a></h3>
+<h3 id="fixed-1"><a class="header" href="#fixed-1">Fixed</a></h3>
 <ul>
 <li><strong><code>examples/llm2smt</code> works again.</strong> Its wrapper had no <code>--version</code>
 branch, so the new startup probe made <code>ramparils run</code> refuse that example’s
@@ -730,7 +759,7 @@ below that ratio is indistinguishable from <code>pruning: false</code>.</p>
 <p><code>examples/primo/params-primo.txt</code> was renamed to <code>params-primo-qflra.txt</code>.</p>
 </li>
 </ul>
-<h3 id="fixed-1"><a class="header" href="#fixed-1">Fixed</a></h3>
+<h3 id="fixed-2"><a class="header" href="#fixed-2">Fixed</a></h3>
 <ul>
 <li><code>examples/eprover/run.sh</code> had been broken since 0.1.2: it passed <code>--debug</code>,
 <code>--debug-log</code> and <code>--cachedb</code>, which became scenario fields in that release,
@@ -761,7 +790,7 @@ via <code>initial_config_file</code>, validated against the parameter space.</li
 <li><code>examples/primo</code>, and <code>guarded_real_equality_lowering</code> in its space.</li>
 <li>Strategy extraction from tuning logs for the <code>llm2smt</code> example.</li>
 </ul>
-<h3 id="fixed-2"><a class="header" href="#fixed-2">Fixed</a></h3>
+<h3 id="fixed-3"><a class="header" href="#fixed-3">Fixed</a></h3>
 <ul>
 <li><strong>FocusedILS compared scores taken at different fidelities.</strong> The incumbent
 was re-measured when the fidelity grew but the ILS home base was not, so the
@@ -800,7 +829,7 @@ overview and a glossary.</li>
 behind.</li>
 <li>Solver status is stored in the cache.</li>
 </ul>
-<h3 id="fixed-3"><a class="header" href="#fixed-3">Fixed</a></h3>
+<h3 id="fixed-4"><a class="header" href="#fixed-4">Fixed</a></h3>
 <ul>
 <li>Improvement detection uses a strict <code>&lt;</code>, so an equal-scoring challenger no
 longer replaces the incumbent endlessly.</li>
@@ -1207,7 +1236,9 @@ once, deterministically.</p>
 (inactive conditional parameters are omitted).</p>
 <h3 id="-raises"><a class="header" href="#-raises">⚠️ Raises</a></h3>
 <p><code>RuntimeError</code> — If the scenario is invalid, the instance list is empty, the paramfile cannot
-be parsed, or the cache cannot be opened.</p>
+be parsed, the cache cannot be opened, or <code>strategy</code> is not a valid starting configuration (a
+parameter missing or unknown, a value outside its domain, or a forbidden combination); the
+strategy is checked before the first evaluation, as the CLI checks <code>initial_config</code>.</p>
 <h2 id="-example"><a class="header" href="#-example">🧪 Example</a></h2>
 <pre><code class="language-python">import ramparils
 
@@ -1446,10 +1477,14 @@ a fraction of the ceiling and the multiplier follows.</p>
 </code></pre>
 <p>It is a mean over the instances that finished first — the fastest — so it understates the true mean.
 Never compare two capped scores with each other: each covers a different, differently biased prefix.</p>
+<p>A descent that the tuner’s deadline (or an interrupt) cuts short is not a local optimum, and is
+logged as stopped, with how many of the round’s neighbours it got through:</p>
+<pre><code class="language-text">ils: bls stopped (out of time) after 37/120 neighbours, score=&gt;2.698475 (312/473)
+</code></pre>
 <p><strong>Under <code>overall_obj: median</code> the cap tests a statistic the run does not score</strong> — it always sums.
 Prefer <code>pruning: false</code> there.</p>
 <p>A run ends with an account of what the search actually got to do:</p>
-<pre><code class="language-text">ils: summary rounds=79 searched=8 gated=71 incumbents=2 evals=2612 capped=2489 future_telling_rejected=0
+<pre><code class="language-text">ils: summary rounds=79 searched=8 gated=71 incumbents=2 evals=2612 capped=2489 futell_rejected=0
 </code></pre>
 <p>A <em>gated</em> round is one whose starting configuration was capped and which then accepted no move: the
 bound hid every neighbour, so the round produced no search. Worth reporting whenever two approaches
@@ -1458,9 +1493,9 @@ random draw at very different rates, and a final-score comparison alone hides th
 <hr>
 <p><a id="future-telling"></a></p>
 <h2 id="-future-telling-1"><a class="header" href="#-future-telling-1">🔮 Future-telling</a></h2>
-<p>An opt-in (<code>future_telling: true</code>) second, <em>heuristic</em> prune, alongside capping: while a
+<p>An opt-in (<code>futell: true</code>) second, <em>heuristic</em> prune, alongside capping: while a
 neighbour’s real per-instance results stream in, a simulated N-worker replay of what has arrived so
-far checkpoints its progress at <code>future_telling_checkpoint × cutoff_time</code>, and the neighbour is
+far checkpoints its progress at <code>futell_checkpoint × cutoff_time</code>, and the neighbour is
 rejected outright once that checkpoint is significantly worse than the incumbent’s own.</p>
 <div class="table-wrapper">
 <table>
@@ -1475,18 +1510,18 @@ rejected outright once that checkpoint is significantly worse than the incumbent
 </table>
 </div>
 <p>The simulation is deliberately decoupled from real wall-clock time and real <code>cores:</code> — it replays
-per-instance results against <code>future_telling_cores</code> <em>virtual</em> workers (list-scheduling: each result
+per-instance results against <code>futell_cores</code> <em>virtual</em> workers (list-scheduling: each result
 goes to whichever virtual worker is currently least busy, in the order real results actually arrive),
 so the checkpoint’s sharpness is a free parameter independent of how many real workers this run
-happens to use. Note that a <em>sharper</em> signal (a larger <code>future_telling_cores</code>) is not free in wall
-time: every virtual worker has to individually accumulate <code>future_telling_checkpoint × cutoff_time</code>
+happens to use. Note that a <em>sharper</em> signal (a larger <code>futell_cores</code>) is not free in wall
+time: every virtual worker has to individually accumulate <code>futell_checkpoint × cutoff_time</code>
 of assigned work before the checkpoint matures, and the supply of real results feeding that is capped
-by real <code>cores:</code> — doubling <code>future_telling_cores</code> roughly doubles how many real results are needed,
+by real <code>cores:</code> — doubling <code>futell_cores</code> roughly doubles how many real results are needed,
 and so how long maturity actually takes.</p>
-<p>A checkpoint rejection is counted in the run summary’s <code>future_telling_rejected</code>, separate from
+<p>A checkpoint rejection is counted in the run summary’s <code>futell_rejected</code>, separate from
 <code>capped</code> (above) — unlike a capped score, a rejected neighbour leaves no “the good one might have
 been here” trace, so treat a suspicious-looking result as a reason to re-run with
-<code>future_telling: false</code> before trusting it.</p>
+<code>futell: false</code> before trusting it.</p>
 <hr>
 <p><a id="iterative-deepening"></a></p>
 <h2 id="-iterative-deepening-1"><a class="header" href="#-iterative-deepening-1">📈 Iterative deepening</a></h2>
@@ -1546,6 +1581,10 @@ noise_param {0.0, 0.1, 0.5} [0.1] | noise_type in {walk}
 </code></pre>
 <p><code>noise_param</code> is only passed to the algorithm when <code>noise_type = walk</code>. Otherwise it is omitted
 from the command line.</p>
+<p>The condition can also stand on a line of its own, <code>child | parent in {allowed1, allowed2}</code>, after
+the line that defines <code>child</code>. A parameter has at most one condition. A standalone condition for a
+parameter not defined above it, a malformed condition line, or a second condition for the same
+parameter is a parse error.</p>
 <p>Conditions resolve <strong>transitively</strong>: a parameter whose parent is itself conditional is inactive
 whenever the parent is, so a chain <code>a -&gt; b -&gt; c</code> needs no restatement of <code>a</code> in <code>c</code>’s condition.</p>
 <h2 id="-forbidden-combinations"><a class="header" href="#-forbidden-combinations">⛔ Forbidden combinations</a></h2>
@@ -2064,7 +2103,7 @@ Distinct from <code>cutoff_time</code>, which limits individual solver runs.</p>
 
         <script src="clipboard-1626706a.min.js"></script>
         <script src="highlight-abc7f01d.js"></script>
-        <script src="book-c22b7243.js"></script>
+        <script src="book-609e4cb8.js"></script>
 
         <!-- Custom JS scripts -->
         <script src="docs/theme/sidebar-04cf861d.js"></script>
