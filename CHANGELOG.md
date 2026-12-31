@@ -13,8 +13,8 @@ they describe what changed rather than what was announced at the time.
 
 - **The algorithm reference names the future-telling options as the scenario
   spells them**: `futell`, `futell_checkpoint`, `futell_cores` and the
-  summary's `futell_rejected`, not `future_telling*`, which no scenario
-  accepts.
+  summary's `futell_rejected`, not `future_telling*`, which a scenario
+  silently ignores (future-telling then stays off).
 - **Python `specialize()` validates the starting strategy** the way the CLI
   validates `initial_config`: a missing or unknown parameter, an out-of-domain
   value or a forbidden combination is now a `RuntimeError` before the first
