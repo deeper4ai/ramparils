@@ -682,3 +682,37 @@ a different objective.
 established 2026-08-21, has moved to `DONE.md`** — it's a settled convention
 now followed by both example wrappers, not an open task. The section above
 proposes revising it; until that happens the convention stands as documented.
+
+---
+
+# Proposed — FocusedILS bonus runs (2027-01-01)
+
+## ⬜ Bonus runs for a new incumbent, as in ParamILS
+
+ParamILS's FocusedILS gives a configuration extra runs whenever the local
+search moves to it, and again to the local minimum a descent ends in: as many
+as the evaluations spent in that iteration (`numBonus =
+@numEvaluationsThisIteration`, `param_ils_2_3_run.rb` lines 1003–1008 and
+1033–1037 in the legacy reference). The more neighbours were tried before one
+won, the likelier the winner won by luck on a small sample; the bonus runs make
+the incumbent's evidence grow with the search effort, so a lucky winner is
+caught and later challengers face a well-measured incumbent.
+
+RamParILS's FocusedILS has one global fidelity F and no bonus runs: at
+`initial_fidelity: 1` a neighbour replaces the current configuration after
+winning on one instance, and F then grows by `fidelity_step` only per surviving
+challenge.
+
+Open questions before implementing:
+
+- Global fidelity means every configuration is scored on the same first F
+  instances. Bonus runs need per-configuration run counts (ParamILS's N(θ)) or
+  an equivalent, e.g. raising the global F by the bonus amount on acceptance
+  (simpler, keeps the parallel scheduler; re-measures the home base as a
+  fidelity increase already does).
+- ParamILS's per-pair domination (`dominates`, `betterWithoutAutomaticIncrease`:
+  add runs only to the side with fewer until one dominates) goes with N(θ);
+  decide whether to adopt it too or keep the global prefix.
+- Evaluate against plain FocusedILS at small `initial_fidelity` on a real
+  scenario before making it a default; log each bonus (configuration, number of
+  runs, score before and after).
