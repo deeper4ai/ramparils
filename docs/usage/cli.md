@@ -86,6 +86,7 @@ tuner_timeout: 300.0
 
 # Optional — shown with defaults
 run_obj:               runtime   # runtime | quality
+penalty:               1         # 10 for PAR10
 overall_obj:           mean      # mean | median
 approach:              focused   # focused | basic | random
 perturbation_strength: 4
@@ -168,6 +169,7 @@ started.
 | Field | Default | Description |
 |-------|---------|-------------|
 | `run_obj` | `runtime` | Which numeric value to minimise: `runtime` or `quality`. For maximisation problems, make the wrapper convert utility to a cost, for example by negating it. |
+| `penalty` | `1` | PAR-k multiplier for runtime scoring. Use a finite value of at least 1. Values above 1 require explicit [wrapper outcomes](../reference/protocol.md). |
 | `overall_obj` | `mean` | How per-run results are aggregated across instances: `mean` or `median`. `median` is more robust to outliers but ignores magnitude. |
 
 ### 🔍 Algorithm
@@ -238,6 +240,12 @@ separate from `capped` — capping is a proof (a capped score is always a valid
 lower bound); a checkpoint rejection is a statistical heuristic measured on
 one dataset, not a guarantee. If a run's outcome looks suspicious, re-run it
 with `futell: false` to check whether the feature changed anything.
+
+The strategy ID uses FNV-1a 64 over the compact UTF-8 JSON object of sorted
+active string pairs, including defaults. Existing caches retain their legacy
+hashes for export. Start a fresh cache when transitioning to portable IDs.
+Use `ramparils db <cache> --prefix custom-` to change the default `ram-` prefix
+on exported names without changing the stored keys.
 
 Cache entries are keyed by the active configuration and instance path, with the
 execution cutoff stored on each result. A timeout can satisfy only requests

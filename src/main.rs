@@ -42,6 +42,10 @@ enum Command {
     /// `runhashes`.
     #[command(args_conflicts_with_subcommands = true, arg_required_else_help = true)]
     Db {
+        /// Strategy name prefix for exported files and runhashes.
+        #[arg(long, global = true, default_value = "ram-")]
+        prefix: String,
+
         /// Path to the .dbcache file: exports solved, status, confs and runhashes.
         dbcache: Option<PathBuf>,
 
@@ -236,7 +240,10 @@ fn print_debug_scenario(s: &Scenario, options: &ils::IlsOptions, n_instances: us
     ramparils::debug_line(d, &format!("[{t:8.2}s] test:       {test}"));
     ramparils::debug_line(d, &format!("[{t:8.2}s] cutoff:     {}s", s.cutoff_time));
     ramparils::debug_line(d, &format!("[{t:8.2}s] timeout:    {}s", s.tuner_timeout));
-    ramparils::debug_line(d, &format!("[{t:8.2}s] objective:  {run_obj} / {overall_obj}"));
+    ramparils::debug_line(
+        d,
+        &format!("[{t:8.2}s] objective:  {run_obj} / {overall_obj} penalty={}", s.penalty),
+    );
     ramparils::debug_line(d, &format!("[{t:8.2}s] approach:   {}", s.approach));
     // Fidelity only means anything for FocusedILS -- Basic/Random always use
     // every instance from the start, so printing initial/step there would
@@ -293,13 +300,30 @@ fn main() -> Result<()> {
             ramparils::install_signal_handlers()?;
             cmd_run(&scenario)
         }
-        Command::Db { dbcache, out_dir, cmd } => match cmd {
-            Some(DbCommand::Solved { dbcache, out_dir }) => ramparils::db::solved(&dbcache, &out_dir),
-            Some(DbCommand::Status { dbcache, out_dir }) => ramparils::db::status(&dbcache, &out_dir),
-            Some(DbCommand::Confs { dbcache, out_dir, json }) => ramparils::db::confs(&dbcache, &out_dir, json),
-            Some(DbCommand::Runhashes { dbcache, out_dir }) => ramparils::db::runhashes(&dbcache, &out_dir),
+        Command::Db {
+            dbcache,
+            out_dir,
+            cmd,
+            prefix,
+        } => match cmd {
+            Some(DbCommand::Solved { dbcache, out_dir }) => {
+                ramparils::db::solved_with_prefix(&dbcache, &out_dir, &prefix)
+            }
+            Some(DbCommand::Status { dbcache, out_dir }) => {
+                ramparils::db::status_with_prefix(&dbcache, &out_dir, &prefix)
+            }
+            Some(DbCommand::Confs { dbcache, out_dir, json }) => {
+                ramparils::db::confs_with_prefix(&dbcache, &out_dir, json, &prefix)
+            }
+            Some(DbCommand::Runhashes { dbcache, out_dir }) => {
+                ramparils::db::runhashes_with_prefix(&dbcache, &out_dir, &prefix)
+            }
             // `arg_required_else_help` means one of the two is always present.
-            None => ramparils::db::export_all(&dbcache.expect("clap requires a cache or a sub-command"), &out_dir),
+            None => ramparils::db::export_all_with_prefix(
+                &dbcache.expect("clap requires a cache or a sub-command"),
+                &out_dir,
+                &prefix,
+            ),
         },
     }
 }

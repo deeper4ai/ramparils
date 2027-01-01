@@ -71,6 +71,7 @@ fn extract_scenario(d: &Bound<'_, PyDict>) -> PyResult<Scenario> {
         cutoff_time: get_f64("cutoff_time")?,
         tuner_timeout: get_f64("tuner_timeout")?,
         run_obj,
+        penalty: opt_f64("penalty")?.unwrap_or(1.0),
         overall_obj,
         approach: opt_str("approach")?.unwrap_or_else(|| "focused".to_string()),
         perturbation_strength: opt_usize("perturbation_strength")?.unwrap_or(4),
@@ -198,6 +199,7 @@ fn run_specialize_inner(
 
 #[pymodule]
 fn _ramparils(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add("OUTCOME", true)?;
     m.add_function(wrap_pyfunction!(specialize, m)?)?;
     Ok(())
 }

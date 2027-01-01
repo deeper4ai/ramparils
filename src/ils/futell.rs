@@ -64,17 +64,10 @@ pub(super) struct CheckpointTracker {
     /// instance_id -> bucket, so the matching `record` can settle the same
     /// bucket its `record_dispatch` claimed instead of picking a fresh one.
     pub(super) assigned: HashMap<i64, usize>,
-    /// Count of results virtually finished by `checkpoint_time` with
-    /// `runtime < cutoff_time` — an exact "solved" count for any wrapper
-    /// following the PAR1 contract (`docs/reference/protocol.md`), not an
-    /// approximation of one.
+    /// Solves by the checkpoint. Only legacy wrappers use the PAR1 proxy.
     pub(super) solved_count: usize,
-    /// Sum of `runtime` over every result virtually finished by
-    /// `checkpoint_time`, solved or not — the numerator of [`par1`](Self::par1),
-    /// logged alongside `score()` purely for comparison (D6 still decides
-    /// on `solved_count`). Under the PAR1 contract a non-solved result's own
-    /// `runtime` already reports `cutoff_time`, so summing it raw (not
-    /// re-clamping) is correct.
+    /// PAR1 cost of completed instances by the checkpoint. Failed runs
+    /// count for one cutoff even when their measured duration was shorter.
     pub(super) time_sum: f64,
     /// How many results contributed to `time_sum` — always `<= n_seen`,
     /// counted separately from `solved_count` because it includes
@@ -137,7 +130,13 @@ impl CheckpointTracker {
     }
 
     /// Feed one more real (or cached) result. No-op once `ready`.
+    #[cfg(test)]
     pub(super) fn record(&mut self, instance_id: i64, runtime: f64) {
+        self.record_result(instance_id, runtime, None);
+    }
+
+    pub(super) fn record_result(&mut self, instance_id: i64, runtime: f64, outcome: Option<crate::cache::Outcome>) {
+        let solved = outcome.map_or(runtime < self.cutoff_time, |o| o == crate::cache::Outcome::Solved);
         if self.ready {
             return;
         }
@@ -150,12 +149,9 @@ impl CheckpointTracker {
                 .pending
                 .remove(&w)
                 .expect("a bucket in `assigned` always has a matching `pending` entry");
-            // Only a *solved* result's runtime is a real measured duration,
-            // so only then is its virtual finish also a real elapsed-time
-            // bound. An unsolved one reports `cutoff_time` however fast the
-            // process really exited (PAR1), so all that is known to have
-            // elapsed is its dispatch.
-            now_bound = Some(if runtime < self.cutoff_time {
+            // Legacy unsolved durations may be penalties. Only measured
+            // durations give a lower bound on elapsed time.
+            now_bound = Some(if outcome.is_some() || solved {
                 dispatch_rel + runtime
             } else {
                 dispatch_rel
@@ -186,9 +182,9 @@ impl CheckpointTracker {
             (w, self.virtual_busy[w] + runtime)
         };
         if finish <= self.checkpoint_time {
-            self.time_sum += runtime;
+            self.time_sum += if solved { runtime } else { self.cutoff_time };
             self.n_counted += 1;
-            if runtime < self.cutoff_time {
+            if solved {
                 self.solved_count += 1;
             }
         }

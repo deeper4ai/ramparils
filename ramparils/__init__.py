@@ -4,7 +4,7 @@ RamParILS — parallel automated algorithm configuration via Iterated Local Sear
 The public API is a single function: :func:`specialize`.
 """
 
-from ._ramparils import specialize as _specialize
+from ._ramparils import OUTCOME, specialize as _specialize
 
 
 def specialize(
@@ -46,6 +46,7 @@ def specialize(
 
             **Optional keys** (all have defaults matching the CLI):
 
+            - **penalty** (*float*, default 1) — PAR-k multiplier for unsuccessful runs under runtime scoring.
             - **run_obj** (*str*, default ``"runtime"``) — ``"runtime"`` or ``"quality"``.
             - **overall_obj** (*str*, default ``"mean"``) — ``"mean"`` or ``"median"``.
             - **test_instance_file** (*str*) — reserved for future use.

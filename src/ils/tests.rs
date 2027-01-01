@@ -70,6 +70,7 @@ fn focused_options() -> IlsOptions {
         bound_multiplier: 10.0,
         pruning: true,
         tuner_timeout: 60.0,
+        penalty: 1.0,
         run_obj: RunObjective::Runtime,
         overall_obj: OverallObjective::Mean,
         instance_shuffle: true,
@@ -179,6 +180,7 @@ fn dominates_basic() {
         bound_multiplier: 10.0,
         pruning: true,
         tuner_timeout: 60.0,
+        penalty: 1.0,
         run_obj: RunObjective::Runtime,
         overall_obj: OverallObjective::Mean,
         instance_shuffle: true,
@@ -213,6 +215,7 @@ fn dominates_focused() {
         bound_multiplier: 10.0,
         pruning: true,
         tuner_timeout: 60.0,
+        penalty: 1.0,
         run_obj: RunObjective::Runtime,
         overall_obj: OverallObjective::Mean,
         instance_shuffle: true,
@@ -395,6 +398,7 @@ fn compute_score_mean_runtime() {
         bound_multiplier: 10.0,
         pruning: false,
         tuner_timeout: 60.0,
+        penalty: 1.0,
         run_obj: RunObjective::Runtime,
         overall_obj: OverallObjective::Mean,
         instance_shuffle: true,
@@ -426,6 +430,7 @@ fn compute_score_median_runtime() {
         bound_multiplier: 10.0,
         pruning: false,
         tuner_timeout: 60.0,
+        penalty: 1.0,
         run_obj: RunObjective::Runtime,
         overall_obj: OverallObjective::Median,
         instance_shuffle: true,
@@ -569,6 +574,7 @@ fn evaluation_waits_through_poll_timeouts() {
         bound_multiplier: 10.0,
         pruning: false,
         tuner_timeout: 2.0,
+        penalty: 1.0,
         run_obj: RunObjective::Runtime,
         overall_obj: OverallObjective::Mean,
         instance_shuffle: true,
@@ -630,6 +636,7 @@ fn evaluation_marks_partial_cache_result_incomplete() {
         bound_multiplier: 10.0,
         pruning: false,
         tuner_timeout: 0.1,
+        penalty: 1.0,
         run_obj: RunObjective::Runtime,
         overall_obj: OverallObjective::Mean,
         instance_shuffle: true,
@@ -698,6 +705,7 @@ fn evaluation_combines_runhash_via_xor() {
         bound_multiplier: 10.0,
         pruning: false,
         tuner_timeout: 2.0,
+        penalty: 1.0,
         run_obj: RunObjective::Runtime,
         overall_obj: OverallObjective::Mean,
         instance_shuffle: true,
@@ -1773,4 +1781,54 @@ fn descent_end_distinguishes_timeout_from_local_optimum() {
         super::bls::descent_end(3, 828, true),
         "bls stopped (interrupted) after 3/828 neighbours,"
     );
+}
+
+#[test]
+fn par_rescores_cached_failure_without_changing_measurement() {
+    let mut cache = Cache::open(":memory:", false).unwrap();
+    let path = "p".to_string();
+    let id = cache.load_instances(std::slice::from_ref(&path)).unwrap()[&path];
+    let instances = [(id, path)];
+    let space = simple_space();
+    let config = cfg(&[("alpha", "1"), ("beta", "a")]);
+    let hash = hash_config(&active_config(&config, &space));
+    for (k, expected) in [(1.0, 5.0), (2.0, 10.0), (10.0, 50.0)] {
+        let algo = if k == 1.0 {
+            "echo '#%# RamParIls #%# GaveUp, 0.02, 33, , failed'; true"
+        } else {
+            "false"
+        };
+        let scheduler = Scheduler::new(1, algo.into(), 5.0, false, crate::DebugOptions::default());
+        let options = IlsOptions {
+            penalty: k,
+            ..focused_options()
+        };
+        let mut ctx = EvalContext {
+            scheduler: &scheduler,
+            cache: &mut cache,
+            options: &options,
+            space: &space,
+            cutoff_time: 5.0,
+            deadline: Instant::now() + Duration::from_secs(3),
+        };
+        assert_eq!(
+            evaluate_config(&mut ctx, &config, &instances, None, None).unwrap(),
+            expected
+        );
+        let hit = cache.get_batch(hash, &[id], 5.0).unwrap();
+        assert_eq!(hit[&id].runtime, 0.02);
+        assert_eq!(hit[&id].quality, 33.0);
+        assert_eq!(hit[&id].outcome, Some(crate::cache::Outcome::Failed));
+    }
+}
+
+#[test]
+fn checkpoint_uses_outcomes_at_and_before_cutoff() {
+    use crate::cache::Outcome;
+    let mut tracker = CheckpointTracker::new(2, 5.0, 5.0, 2);
+    tracker.record_result(1, 0.02, Some(Outcome::Failed));
+    assert_eq!(tracker.solved_count, 0);
+    tracker.record_result(2, 5.0, Some(Outcome::Solved));
+    assert_eq!(tracker.solved_count, 1);
+    assert_eq!(tracker.time_sum, 10.0);
 }

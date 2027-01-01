@@ -16,7 +16,7 @@ from pathlib import Path
 
 FAILURE_QUALITY = 10_000_000.0
 WRAPPER_VERSION = "0.2.0"
-SUPPORTS = ["version"]
+SUPPORTS = ["version", "outcome"]
 DEFAULT_MEMORY_LIMIT_MB = 4096
 solver_process: subprocess.Popen[str] | None = None
 
@@ -157,7 +157,7 @@ def run(
         process = solver_process
         solver_process = None
 
-    elapsed = min(time.monotonic() - started, cutoff)
+    elapsed = time.monotonic() - started
     status = solver_status(stdout)
     if process.returncode == 0 and status in {"sat", "unsat"}:
         return status, elapsed, 0.0
@@ -166,7 +166,7 @@ def run(
         print(stderr, file=sys.stderr, end="")
     # No status line at all means the wrapper got no answer: UNKNOWN (logged,
     # never cached). A real non-success status keeps its name.
-    return status or "UNKNOWN", cutoff, FAILURE_QUALITY
+    return status or "UNKNOWN", elapsed, FAILURE_QUALITY
 
 
 def executable_name() -> str:
@@ -227,7 +227,8 @@ def main() -> int:
             FAILURE_QUALITY,
         )
 
-    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}")
+    outcome = "solved" if quality == 0 else "timeout" if status == "timeout" else "failed"
+    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}, , {outcome}")
     return 0
 
 

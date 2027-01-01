@@ -38,7 +38,7 @@ DEFAULT_MEMORY_LIMIT_MB = 4096
 DEFAULT_BINARY = "eprover-ho"
 
 WRAPPER_VERSION = "0.1.0"
-SUPPORTS = ["version", "runhash", "params", "clean"]
+SUPPORTS = ["version", "outcome", "runhash", "params", "clean"]
 
 # `e-nb7`'s own value; see params-eprover-ho.txt's header for why this is
 # fixed rather than tunable, and why this constant over E's own OptArg default
@@ -476,6 +476,7 @@ def main() -> int:
         result = solver.solve(instance, strategy)
     except (KeyError, OSError, ValueError) as error:
         print(f"eprover wrapper error: {error}", file=sys.stderr)
+        outcome = "failed"
         status, runtime, quality, runhash = "UNKNOWN", locals().get("cutoff", 0.0), FAILURE_QUALITY, ""
     else:
         valid = solver.valid(result)
@@ -486,16 +487,18 @@ def main() -> int:
                 file=sys.stderr,
             )
         status = result.get("status", "UNKNOWN") if valid else "UNKNOWN"
-        if status in solver.success:
-            runtime = result.get("runtime", cutoff)
+        runtime = result.get("runtime", cutoff) if valid else cutoff
+        outcome = result.get("outcome") if valid else "failed"
+        if not outcome:
+            outcome = "solved" if status in solver.success else "timeout" if status in solver.timeouts else "failed"
+        if outcome == "solved":
             quality = 0.0
-            runhash = f", {result['runhash']:016x}"
+            runhash = f"{result['runhash']:016x}"
         else:
-            runtime = cutoff
             quality = FAILURE_QUALITY
             runhash = ""
 
-    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}{runhash}")
+    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}, {runhash}, {outcome}")
     return 0
 
 

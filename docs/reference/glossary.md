@@ -30,7 +30,7 @@ each other.
 An early, simulated read of a neighbour's progress, taken at
 `future_telling_checkpoint × cutoff_time` of virtual replay time across `future_telling_cores`
 virtual workers. Scored as a count: how many of the round's instances are *not yet confirmed
-solved* (`runtime < cutoff_time`) by that horizon — lower is better, like every other score in
+solved* (explicit outcome, or `runtime < cutoff_time` for legacy wrappers) by that horizon — lower is better, like every other score in
 RamParILS. Only computed once the round's instance count exceeds `future_telling_cores`; below
 that, every virtual worker sits idle and the checkpoint can never mature before the real
 evaluation is already complete, so nothing is built at all.

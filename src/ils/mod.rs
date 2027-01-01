@@ -144,6 +144,7 @@ pub struct IlsOptions {
     /// Wall-clock budget for the whole ILS run in seconds.
     pub tuner_timeout: f64,
     pub run_obj: RunObjective,
+    pub penalty: f64,
     pub overall_obj: OverallObjective,
     /// Shuffle `instances` once, deterministically, before dispatch (DONE.md).
     pub instance_shuffle: bool,
@@ -373,13 +374,14 @@ pub fn run(
 ) -> Result<(Config, f64)> {
     counters::reset();
     let deadline = Instant::now() + Duration::from_secs_f64(options.tuner_timeout);
-    let scheduler = Scheduler::new(
+    let mut scheduler = Scheduler::new(
         options.n_workers,
         algo.to_string(),
         cutoff_time,
         options.cache_disable,
         options.debug,
     );
+    scheduler.require_outcome = options.penalty != 1.0;
     let mut rng = rand::thread_rng();
     let mut ctx = EvalContext {
         scheduler: &scheduler,

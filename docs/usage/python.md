@@ -65,6 +65,7 @@ instance-list file.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `run_obj` | `"runtime"` | Numeric value to minimise: `"runtime"` or `"quality"`. Convert maximisation objectives to costs in the wrapper. |
+| `penalty` | `1` | PAR-k multiplier for runtime scoring. Use a finite value of at least 1. Values above 1 require explicit [wrapper outcomes](../reference/protocol.md). |
 | `overall_obj` | `"mean"` | `"mean"` or `"median"`. |
 | `approach` | `"focused"` | `"focused"`, `"basic"`, or `"random"`; `random` is ParamILS's `pert_rand` random-restart baseline. |
 | `perturbation_strength` | `4` | Neighbourhood steps per perturbation. |

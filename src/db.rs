@@ -93,18 +93,37 @@ fn create(path: &Path) -> Result<BufWriter<fs::File>> {
     ))
 }
 
+fn check_prefix(prefix: &str) -> Result<()> {
+    anyhow::ensure!(
+        !prefix.contains(['/', '\\']) && !prefix.contains(char::is_whitespace),
+        "invalid strategy prefix"
+    );
+    Ok(())
+}
+
 /// One line per solved instance, as the full instance path the cache recorded.
 pub fn solved(dbcache: &Path, out_dir: &Path) -> Result<()> {
+    solved_with_prefix(dbcache, out_dir, "ram-")
+}
+
+pub fn solved_with_prefix(dbcache: &Path, out_dir: &Path, prefix: &str) -> Result<()> {
+    check_prefix(prefix)?;
     let conn = open_ro(dbcache)?;
     let stem = db_stem(dbcache)?;
 
-    let mut stmt = conn.prepare(
-        "SELECT r.strategy_hash, i.path, s.status \
+    let has_outcome: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('results') WHERE name='outcome')",
+        [],
+        |row| row.get(0),
+    )?;
+    let outcome = if has_outcome { "r.outcome" } else { "NULL" };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT r.strategy_hash, i.path, s.status, {outcome} \
          FROM results r \
          JOIN instances i ON r.instance_id = i.id \
          JOIN statuses  s ON r.status_id  = s.id \
          ORDER BY r.strategy_hash, i.path",
-    )?;
+    ))?;
 
     let mut solved: BTreeMap<i64, Vec<String>> = BTreeMap::new();
     let rows = stmt.query_map([], |row| {
@@ -112,11 +131,12 @@ pub fn solved(dbcache: &Path, out_dir: &Path) -> Result<()> {
             row.get::<_, i64>(0)?,
             row.get::<_, String>(1)?,
             row.get::<_, String>(2)?,
+            row.get::<_, Option<String>>(3)?,
         ))
     })?;
     for row in rows {
-        let (hash, path, status) = row.context("failed to read row")?;
-        if is_solved(&status) {
+        let (hash, path, status, outcome) = row.context("failed to read row")?;
+        if outcome.as_deref().map_or_else(|| is_solved(&status), |o| o == "solved") {
             solved.entry(hash).or_default().push(path);
         }
     }
@@ -131,7 +151,7 @@ pub fn solved(dbcache: &Path, out_dir: &Path) -> Result<()> {
     for (hash, mut paths) in solved {
         paths.sort_unstable();
         paths.dedup();
-        let mut w = create(&dir.join(format!("ram-{:016x}", hash as u64)))?;
+        let mut w = create(&dir.join(format!("{prefix}{:016x}", hash as u64)))?;
         for path in &paths {
             writeln!(w, "{path}")?;
         }
@@ -152,6 +172,11 @@ type StatusRow = (String, String, f64, Option<i64>);
 /// same convention as everywhere else it's printed (`log_incumbent`, the
 /// wrapper's result line).
 pub fn status(dbcache: &Path, out_dir: &Path) -> Result<()> {
+    status_with_prefix(dbcache, out_dir, "ram-")
+}
+
+pub fn status_with_prefix(dbcache: &Path, out_dir: &Path, prefix: &str) -> Result<()> {
+    check_prefix(prefix)?;
     let conn = open_ro(dbcache)?;
     let stem = db_stem(dbcache)?;
 
@@ -186,7 +211,7 @@ pub fn status(dbcache: &Path, out_dir: &Path) -> Result<()> {
     let dir = write_dir(out_dir, "status", stem)?;
     let (mut files, mut lines) = (0usize, 0usize);
     for (hash, rows) in table {
-        let mut w = create(&dir.join(format!("ram-{:016x}", hash as u64)))?;
+        let mut w = create(&dir.join(format!("{prefix}{:016x}", hash as u64)))?;
         for (path, status, runtime, runhash) in &rows {
             let runhash = runhash.map(|h| format!("{:016x}", h as u64)).unwrap_or_default();
             writeln!(w, "{path}\t{status}\t{runtime:.3}\t{runhash}")?;
@@ -205,6 +230,11 @@ pub fn status(dbcache: &Path, out_dir: &Path) -> Result<()> {
 /// which needs the space to be small and the hash to be reproducible by the
 /// current toolchain.
 pub fn confs(dbcache: &Path, out_dir: &Path, as_json: bool) -> Result<()> {
+    confs_with_prefix(dbcache, out_dir, as_json, "ram-")
+}
+
+pub fn confs_with_prefix(dbcache: &Path, out_dir: &Path, as_json: bool, prefix: &str) -> Result<()> {
+    check_prefix(prefix)?;
     let conn = open_ro(dbcache)?;
     let stem = db_stem(dbcache)?;
 
@@ -242,7 +272,7 @@ pub fn confs(dbcache: &Path, out_dir: &Path, as_json: bool) -> Result<()> {
                 .with_context(|| format!("corrupt strategy record for hash {:016x}", hash as u64))?;
             config_to_yaml(&config)?
         };
-        let mut w = create(&dir.join(format!("ram-{:016x}", hash as u64)))?;
+        let mut w = create(&dir.join(format!("{prefix}{:016x}", hash as u64)))?;
         write!(w, "{body}")?;
         files += 1;
     }
@@ -271,6 +301,11 @@ pub fn confs(dbcache: &Path, out_dir: &Path, as_json: bool) -> Result<()> {
 /// number of actual contributors — cross-check `status()`'s export when that
 /// distinction matters.
 pub fn runhashes(dbcache: &Path, out_dir: &Path) -> Result<()> {
+    runhashes_with_prefix(dbcache, out_dir, "ram-")
+}
+
+pub fn runhashes_with_prefix(dbcache: &Path, out_dir: &Path, prefix: &str) -> Result<()> {
+    check_prefix(prefix)?;
     let conn = open_ro(dbcache)?;
     let stem = db_stem(dbcache)?;
 
@@ -298,7 +333,7 @@ pub fn runhashes(dbcache: &Path, out_dir: &Path) -> Result<()> {
     let path = dir.join(format!("{stem}.txt"));
     let mut w = create(&path)?;
     for (hash, (runhash, _contributors, n)) in &per_hash {
-        writeln!(w, "ram-{:016x} {runhash:016x} {n}", *hash as u64)?;
+        writeln!(w, "{prefix}{:016x} {runhash:016x} {n}", *hash as u64)?;
     }
     println!("{} strategies exported to {}", per_hash.len(), path.display());
     Ok(())
@@ -310,10 +345,14 @@ pub fn runhashes(dbcache: &Path, out_dir: &Path) -> Result<()> {
 /// summary line, so the caller sees the same four lines as running them
 /// separately. `confs` is written as YAML; use the sub-command for `--json`.
 pub fn export_all(dbcache: &Path, out_dir: &Path) -> Result<()> {
-    solved(dbcache, out_dir)?;
-    status(dbcache, out_dir)?;
-    confs(dbcache, out_dir, false)?;
-    runhashes(dbcache, out_dir)
+    export_all_with_prefix(dbcache, out_dir, "ram-")
+}
+
+pub fn export_all_with_prefix(dbcache: &Path, out_dir: &Path, prefix: &str) -> Result<()> {
+    solved_with_prefix(dbcache, out_dir, prefix)?;
+    status_with_prefix(dbcache, out_dir, prefix)?;
+    confs_with_prefix(dbcache, out_dir, false, prefix)?;
+    runhashes_with_prefix(dbcache, out_dir, prefix)
 }
 
 #[cfg(test)]
@@ -352,8 +391,22 @@ mod tests {
         }
 
         super::status(&cache_path, out_dir.path()).unwrap();
-
+        super::export_all_with_prefix(&cache_path, out_dir.path(), "alt-").unwrap();
+        assert!(super::check_prefix("../").is_err());
         let stem = cache_path.file_stem().unwrap().to_str().unwrap();
+        for dir in ["status", "solved", "confs"] {
+            assert!(
+                out_dir
+                    .path()
+                    .join(dir)
+                    .join(stem)
+                    .join(format!("alt-{hash:016x}"))
+                    .is_file()
+            );
+        }
+        let hashes = std::fs::read_to_string(out_dir.path().join("runhashes").join(format!("{stem}.txt"))).unwrap();
+        assert!(hashes.starts_with(&format!("alt-{hash:016x} ")));
+
         let exported = out_dir
             .path()
             .join("status")

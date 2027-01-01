@@ -98,6 +98,9 @@ fn default_lambda() -> f64 {
 fn default_cache_db() -> String {
     ":memory:".to_string()
 }
+fn default_penalty() -> f64 {
+    1.0
+}
 fn default_run_obj() -> RunObjective {
     RunObjective::Runtime
 }
@@ -151,6 +154,9 @@ pub struct Scenario {
     /// What a single run optimizes: `runtime` or `quality`.
     #[serde(default = "default_run_obj")]
     pub run_obj: RunObjective,
+    /// PAR-k multiplier for unsuccessful runs under the runtime objective.
+    #[serde(default = "default_penalty")]
+    pub penalty: f64,
 
     /// How per-run results are aggregated: `mean` or `median`.
     #[serde(default = "default_overall_obj")]
@@ -327,6 +333,14 @@ impl Scenario {
     /// perturbation strength, and `restart_target`, which is validated here
     /// rather than silently falling back.
     pub fn ils_options(&self, n_workers: usize, debug: DebugOptions) -> Result<IlsOptions> {
+        anyhow::ensure!(
+            self.penalty.is_finite() && self.penalty >= 1.0,
+            "penalty must be finite and at least 1"
+        );
+        anyhow::ensure!(
+            self.penalty == 1.0 || matches!(self.run_obj, RunObjective::Runtime),
+            "penalty requires run_obj: runtime"
+        );
         let approach = match self.approach.to_lowercase().as_str() {
             "basic" => Approach::Basic,
             "random" => Approach::Random,
@@ -392,6 +406,7 @@ impl Scenario {
             pruning: self.pruning,
             tuner_timeout: self.tuner_timeout,
             run_obj: self.run_obj.clone(),
+            penalty: self.penalty,
             overall_obj: self.overall_obj.clone(),
             instance_shuffle: self.instance_shuffle,
             instance_shuffle_seed: self.instance_shuffle_seed,
@@ -679,5 +694,14 @@ mod tests {
         assert!(!future_telling_needs_shuffle_warning(true, true));
         assert!(!future_telling_needs_shuffle_warning(false, true));
         assert!(!future_telling_needs_shuffle_warning(false, false));
+    }
+
+    #[test]
+    fn penalty_is_runtime_only_and_at_least_one() {
+        let opts = |extra| scenario(extra).ils_options(1, crate::DebugOptions::default());
+        assert_eq!(opts("").unwrap().penalty, 1.0);
+        assert_eq!(opts("penalty: 10").unwrap().penalty, 10.0);
+        assert!(opts("penalty: 0").is_err());
+        assert!(opts("penalty: 2\nrun_obj: quality").is_err());
     }
 }

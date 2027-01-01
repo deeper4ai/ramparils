@@ -31,7 +31,7 @@ DEFAULT_MEMORY_LIMIT_MB = 4096
 WRAPPER_VERSION = "0.1.0"
 # Features this wrapper answers `--version` with a `supports:` line for, per
 # ramparils-primo-cont/IDEAS.md item 1.
-SUPPORTS = ["version", "runhash", "params", "clean"]
+SUPPORTS = ["version", "outcome", "runhash", "params", "clean"]
 
 # Boolean parameters, off by default: E is told about them only to turn them on.
 POSITIVE_FLAGS = {
@@ -410,6 +410,7 @@ def main() -> int:
         result = solver.solve(instance, strategy)
     except (KeyError, OSError, ValueError) as error:
         print(f"eprover wrapper error: {error}", file=sys.stderr)
+        outcome = "failed"
         status, runtime, quality, runhash = "UNKNOWN", locals().get("cutoff", 0.0), FAILURE_QUALITY, ""
     else:
         valid = solver.valid(result)
@@ -430,23 +431,22 @@ def main() -> int:
         # unaffected: `valid` is true, it keeps its real name, and stays
         # cached.
         status = result.get("status", "UNKNOWN") if valid else "UNKNOWN"
-        if status in solver.success:
-            runtime = result.get("runtime", cutoff)
+        runtime = result.get("runtime", cutoff) if valid else cutoff
+        outcome = result.get("outcome") if valid else "failed"
+        if not outcome:
+            outcome = "solved" if status in solver.success else "timeout" if status in solver.timeouts else "failed"
+        if outcome == "solved":
             quality = 0.0
             # Only meaningful for a run that actually produced statistics; see
             # the same reasoning in primo_wrapper.py -- an ERROR/timeout run
             # hashes an empty selection, a fixed constant carrying no
             # information, so gating on success sidesteps it entirely.
-            runhash = f", {result['runhash']:016x}"
+            runhash = f"{result['runhash']:016x}"
         else:
-            # PAR1: charge the full cutoff, not whatever real time elapsed --
-            # a run that fails or crashes quickly must not score better than
-            # one that actually spent the budget solving something.
-            runtime = cutoff
             quality = FAILURE_QUALITY
             runhash = ""
 
-    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}{runhash}")
+    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}, {runhash}, {outcome}")
     return 0
 
 

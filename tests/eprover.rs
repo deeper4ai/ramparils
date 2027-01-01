@@ -148,6 +148,7 @@ fn run_ils_eprover() {
         bound_multiplier: 10.0,
         pruning: true,
         tuner_timeout: 15.0,
+        penalty: 1.0,
         run_obj: RunObjective::Quality,
         overall_obj: OverallObjective::Mean,
         instance_shuffle: true,

@@ -18,8 +18,8 @@
 //!     quality       REAL    NOT NULL,
 //!     status_id     INTEGER NOT NULL DEFAULT 0,
 //!     cutoff        REAL    NOT NULL,
-//!     runhash       INTEGER,          -- nullable: absent for timeouts/errors,
-//!                                     -- and for rows written before this column existed
+//!     runhash       INTEGER,
+//!     outcome       TEXT,          -- NULL for legacy rows
 //!     PRIMARY KEY (strategy_hash, instance_id)
 //! );
 //! CREATE TABLE IF NOT EXISTS strategies (
@@ -31,9 +31,8 @@
 //! `strategies` makes the cache self-describing: without it a `.dbcache` is a
 //! pile of opaque hashes, and recovering what they mean depends on the
 //! parameter space still being enumerable and the hash still being reproducible
-//! — neither of which is guaranteed. `hash_config` uses `DefaultHasher`, which
-//! is explicitly not portable across compiler versions, so a toolchain upgrade
-//! would otherwise silently turn every cached row into an unattributable miss.
+//! — neither of which is guaranteed. Legacy DefaultHasher rows remain
+//! exportable under their original IDs. New lookups use portable IDs.
 //! One row per distinct configuration; negligible beside `results`.
 //!
 //! Opening an older cache adds the table (the schema is `IF NOT EXISTS` and
@@ -74,9 +73,37 @@ use crate::params::Config;
 
 const SYNTHETIC_TIMEOUT_QUALITY: f64 = 10_000_000.0;
 
+/// Wrapper-reported outcome, independent of status vocabulary and PAR-k.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Solved,
+    Failed,
+    Timeout,
+}
+
+impl Outcome {
+    pub fn parse(token: &str) -> Option<Self> {
+        match token {
+            "solved" => Some(Self::Solved),
+            "failed" => Some(Self::Failed),
+            "timeout" => Some(Self::Timeout),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Solved => "solved",
+            Self::Failed => "failed",
+            Self::Timeout => "timeout",
+        }
+    }
+}
+
 /// A single cached solver result.
 #[derive(Debug, Clone)]
 pub struct CachedResult {
+    pub outcome: Option<Outcome>,
     pub runtime: f64,
     pub quality: f64,
     pub status: String,
@@ -120,6 +147,7 @@ impl Cache {
                 status_id     INTEGER NOT NULL DEFAULT 0,
                 cutoff        REAL    NOT NULL,
                 runhash       INTEGER,
+                outcome TEXT CHECK(outcome IN ('solved','failed','timeout')),
                 PRIMARY KEY (strategy_hash, instance_id)
             );
             CREATE TABLE IF NOT EXISTS strategies (
@@ -148,6 +176,12 @@ impl Cache {
                 .context("failed to add runhash column to an older cache")?;
         }
 
+        if !columns.iter().any(|column| column == "outcome") {
+            conn.execute_batch(
+                "ALTER TABLE results ADD COLUMN outcome TEXT CHECK(outcome IN ('solved','failed','timeout'))",
+            )?;
+        }
+
         crate::debug_line(debug, &format!("[{:8.2}s] cache: opened path={path}", crate::t()));
         Ok(Cache {
             conn,
@@ -159,7 +193,7 @@ impl Cache {
     /// Register all instance paths and return an in-memory `path → id` map.
     ///
     /// Called once at startup.  Uses `INSERT OR IGNORE` so existing rows are
-    /// left untouched, then fetches ids for every path in one query.
+    /// left untouched. Fetch IDs in batches below SQLite’s variable limit.
     pub fn load_instances(&self, instances: &[String]) -> Result<HashMap<String, i64>> {
         {
             let mut stmt = self
@@ -173,20 +207,20 @@ impl Cache {
         if instances.is_empty() {
             return Ok(HashMap::new());
         }
-        let placeholders = instances
-            .iter()
-            .enumerate()
-            .map(|(i, _)| format!("?{}", i + 1))
-            .collect::<Vec<_>>()
-            .join(",");
-        let sql = format!("SELECT path, id FROM instances WHERE path IN ({placeholders})");
-        let mut stmt = self.conn.prepare(&sql)?;
-        let map = stmt
-            .query_map(rusqlite::params_from_iter(instances.iter()), |row| {
+        let mut map = HashMap::with_capacity(instances.len());
+        for chunk in instances.chunks(900) {
+            let placeholders = vec!["?"; chunk.len()].join(",");
+            let mut stmt = self.conn.prepare(&format!(
+                "SELECT path, id FROM instances WHERE path IN ({placeholders})"
+            ))?;
+            let rows = stmt.query_map(rusqlite::params_from_iter(chunk), |row| {
                 Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-            })?
-            .collect::<rusqlite::Result<HashMap<_, _>>>()
-            .context("failed to load instance ids")?;
+            })?;
+            for row in rows {
+                let (path, id) = row?;
+                map.insert(path, id);
+            }
+        }
         crate::debug_line(
             self.debug,
             &format!("[{:8.2}s] cache: load_instances n={}", crate::t(), map.len()),
@@ -201,8 +235,7 @@ impl Cache {
     /// Stored as a JSON object with sorted keys, which survives values
     /// containing separators and is directly readable by downstream tooling.
     ///
-    /// `INSERT OR IGNORE`: the first writer wins and repeat submissions of the
-    /// same strategy are free. Takes `&self` so it can be called from
+    /// Reject mismatched assignments before reusing cached rows. Takes `&self` so it can be called from
     /// [`crate::eval::Scheduler::submit`], which holds the cache immutably.
     pub fn put_strategy(&self, strategy_hash: u64, config: &Config) -> Result<()> {
         let ordered: BTreeMap<&str, &str> = config
@@ -210,12 +243,19 @@ impl Cache {
             .map(|(name, value)| (name.as_str(), value.as_str()))
             .collect();
         let json = serde_json::to_string(&ordered).context("failed to serialise configuration for the cache")?;
-        self.conn
+        let inserted = self
+            .conn
             .execute(
                 "INSERT OR IGNORE INTO strategies (hash, config) VALUES (?1, ?2)",
                 params![strategy_hash as i64, json],
             )
             .context("failed to record strategy configuration")?;
+        if inserted == 0 {
+            anyhow::ensure!(
+                self.get_strategy(strategy_hash)?.as_ref() == Some(config),
+                "different configuration already registered for {strategy_hash:016x}"
+            );
+        }
         Ok(())
     }
 
@@ -269,6 +309,13 @@ impl Cache {
         instance_ids: &[i64],
         requested_cutoff: f64,
     ) -> Result<HashMap<i64, CachedResult>> {
+        if instance_ids.len() > 900 {
+            let mut hits = HashMap::new();
+            for chunk in instance_ids.chunks(900) {
+                hits.extend(self.get_batch(strategy_hash, chunk, requested_cutoff)?);
+            }
+            return Ok(hits);
+        }
         if instance_ids.is_empty() {
             return Ok(HashMap::new());
         }
@@ -279,7 +326,7 @@ impl Cache {
             .collect::<Vec<_>>()
             .join(",");
         let sql = format!(
-            "SELECT r.instance_id, r.runtime, r.quality, s.status, r.cutoff, r.runhash \
+            "SELECT r.instance_id, r.runtime, r.quality, s.status, r.cutoff, r.runhash, r.outcome \
              FROM results r JOIN statuses s ON r.status_id = s.id \
              WHERE r.strategy_hash = ?1 AND r.instance_id IN ({placeholders})"
         );
@@ -295,6 +342,7 @@ impl Cache {
                     row.get::<_, i64>(0)?,
                     (
                         CachedResult {
+                            outcome: row.get::<_, Option<String>>(6)?.as_deref().and_then(Outcome::parse),
                             runtime: row.get(1)?,
                             quality: row.get(2)?,
                             status: row.get(3)?,
@@ -343,22 +391,59 @@ impl Cache {
         cutoff: f64,
         runhash: Option<u64>,
     ) -> Result<()> {
+        self.put_outcome(
+            strategy_hash,
+            instance_id,
+            runtime,
+            quality,
+            status,
+            cutoff,
+            runhash,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn put_outcome(
+        &mut self,
+        strategy_hash: u64,
+        instance_id: i64,
+        runtime: f64,
+        quality: f64,
+        status: &str,
+        cutoff: f64,
+        runhash: Option<u64>,
+        outcome: Option<Outcome>,
+    ) -> Result<()> {
         let status_id = self.intern_status(status)?;
         let existing = self
             .conn
             .query_row(
-                "SELECT s.status, r.cutoff \
+                "SELECT s.status, r.cutoff, r.outcome \
                  FROM results r JOIN statuses s ON r.status_id = s.id \
                  WHERE r.strategy_hash = ?1 AND r.instance_id = ?2",
                 params![strategy_hash as i64, instance_id],
-                |row| Ok((row.get::<_, String>(0)?, row.get::<_, f64>(1)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, f64>(1)?,
+                        row.get::<_, Option<String>>(2)?,
+                    ))
+                },
             )
             .optional()?;
         let should_write = match existing {
             None => true,
-            Some((existing_status, existing_cutoff)) => {
-                existing_status.eq_ignore_ascii_case("timeout")
-                    && (!status.eq_ignore_ascii_case("timeout") || cutoff > existing_cutoff)
+            Some((old_status, old_cutoff, old)) => {
+                let timed_out = old
+                    .as_deref()
+                    .map_or_else(|| old_status.eq_ignore_ascii_case("timeout"), |v| v == "timeout");
+                let timeout = outcome.map_or_else(|| status.eq_ignore_ascii_case("timeout"), |v| v == Outcome::Timeout);
+                (old.is_none() && outcome.is_some())
+                    || (timed_out && (!timeout || cutoff > old_cutoff))
+                    || (old_status.eq_ignore_ascii_case("unknown")
+                        && old.as_deref() == Some("failed")
+                        && cutoff > old_cutoff)
             }
         };
         if !should_write {
@@ -368,8 +453,8 @@ impl Cache {
         self.conn
             .execute(
                 "INSERT OR REPLACE INTO results \
-             (strategy_hash, instance_id, runtime, quality, status_id, cutoff, runhash) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (strategy_hash, instance_id, runtime, quality, status_id, cutoff, runhash, outcome) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
                 params![
                     strategy_hash as i64,
                     instance_id,
@@ -377,7 +462,8 @@ impl Cache {
                     quality,
                     status_id,
                     cutoff,
-                    runhash.map(|h| h as i64)
+                    runhash.map(|h| h as i64),
+                    outcome.map(Outcome::label)
                 ],
             )
             .context("failed to write to result cache")?;
@@ -407,22 +493,36 @@ impl Cache {
 }
 
 fn adapt_cached_result(cached: CachedResult, stored_cutoff: f64, requested_cutoff: f64) -> Option<CachedResult> {
-    if cached.status.eq_ignore_ascii_case("timeout") {
+    if cached.outcome != Some(Outcome::Solved)
+        && cached.status.eq_ignore_ascii_case("unknown")
+        && requested_cutoff > stored_cutoff
+    {
+        return None;
+    }
+    if cached.outcome.map_or_else(
+        || cached.status.eq_ignore_ascii_case("timeout"),
+        |o| o == Outcome::Timeout,
+    ) {
         if stored_cutoff < requested_cutoff {
             return None;
         }
         return Some(CachedResult {
-            runtime: requested_cutoff,
+            runtime: if stored_cutoff == requested_cutoff {
+                cached.runtime
+            } else {
+                requested_cutoff
+            },
             ..cached
         });
     }
 
-    if cached.runtime > requested_cutoff {
+    if cached.runtime > requested_cutoff && requested_cutoff < stored_cutoff {
         // A synthetic timeout at a shorter cutoff: the stored runhash describes
         // the *completed* run, not this simulated one, so it does not carry
         // over — matching the wrapper's own contract of no runhash on a timeout.
         return Some(CachedResult {
             runtime: requested_cutoff,
+            outcome: Some(Outcome::Timeout),
             quality: SYNTHETIC_TIMEOUT_QUALITY,
             status: "TIMEOUT".to_string(),
             runhash: None,
@@ -432,18 +532,14 @@ fn adapt_cached_result(cached: CachedResult, stored_cutoff: f64, requested_cutof
     Some(cached)
 }
 
-/// Deterministic u64 hash of a `Config`.
-///
-/// Keys are sorted before hashing so insertion order does not matter.
-/// Uses `std::hash::DefaultHasher` — stable within a single binary build
-/// but NOT portable across compiler versions or machines.
+/// FNV-1a 64 over compact UTF-8 JSON with sorted keys and string values.
+/// The input includes active defaults and excludes inactive parameters.
 pub fn hash_config(config: &Config) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut pairs: Vec<(&String, &String)> = config.iter().collect();
-    pairs.sort_unstable_by_key(|(k, _)| *k);
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    pairs.hash(&mut hasher);
-    hasher.finish()
+    let ordered: BTreeMap<_, _> = config.iter().collect();
+    let bytes = serde_json::to_vec(&ordered).expect("string pairs serialize to JSON");
+    bytes.into_iter().fold(0xcbf29ce484222325, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+    })
 }
 
 #[cfg(test)]
@@ -663,10 +759,36 @@ mod tests {
     }
 
     #[test]
+    fn explicit_timeout_and_upgrade() {
+        let mut cache = open();
+        let paths = (0..1001).map(|i| format!("p{i}")).collect::<Vec<_>>();
+        let ids = cache.load_instances(&paths).unwrap();
+        let id = ids["p1000"];
+        cache
+            .put_outcome(7, id, 4.9, 42.0, "ResourceOut", 5.0, None, Some(Outcome::Timeout))
+            .unwrap();
+        assert!(cache.get_batch(7, &[id], 10.0).unwrap().is_empty());
+        cache
+            .put_outcome(7, id, 7.0, 0.0, "ok", 10.0, Some(u64::MAX), Some(Outcome::Solved))
+            .unwrap();
+        let all = ids.into_values().collect::<Vec<_>>();
+        let hits = cache.get_batch(7, &all, 10.0).unwrap();
+        assert_eq!(hits[&id].outcome, Some(Outcome::Solved));
+        assert_eq!(hits[&id].runhash, Some(u64::MAX));
+        assert_eq!(
+            cache.get_batch(7, &[id], 5.0).unwrap()[&id].outcome,
+            Some(Outcome::Timeout)
+        );
+    }
+
+    #[test]
     fn hash_config_stable_and_order_independent() {
         let c1: Config = [("a".to_string(), "1".to_string()), ("b".to_string(), "2".to_string())].into();
         let c2: Config = [("b".to_string(), "2".to_string()), ("a".to_string(), "1".to_string())].into();
         assert_eq!(hash_config(&c1), hash_config(&c2));
+        assert_eq!(hash_config(&c1), 0xbe9380e87280e5d5);
+        let unicode: Config = [("α".into(), "x=y".into()), ("a".into(), r#"a"b"#.into())].into();
+        assert_eq!(hash_config(&unicode), 0x0186570f7971250a);
 
         let c3: Config = [("a".to_string(), "1".to_string()), ("b".to_string(), "9".to_string())].into();
         assert_ne!(hash_config(&c1), hash_config(&c3));

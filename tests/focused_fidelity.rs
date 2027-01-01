@@ -65,6 +65,7 @@ fn fidelity_increases_remeasure_both_retained_states() {
         bound_multiplier: 10.0,
         pruning: false,
         tuner_timeout: 8.0,
+        penalty: 1.0,
         run_obj: RunObjective::Runtime,
         overall_obj: OverallObjective::Mean,
         // This test's fake solver derives runtime from the instance name's

@@ -39,78 +39,39 @@ python3 primo_wrapper.py /data/QF_LRA/inst1.smt2 30.0 -lra_model_phase true -the
 
 ## 📤 Result line
 
-The wrapper must print one result line to **stdout**:
+Print one line on stdout. Use an empty fourth field when there is no runhash.
 
-```
-#%# RamParIls #%# <status>, <runtime>, <quality>[, <runhash>]
-```
-
-| Field | Values | Description |
-|---|---|---|
-| `status` | text | Outcome of the run, stored verbatim in the cache and in `ramparils db status` exports |
-| `runtime` | float, seconds | Charged runtime — see PAR1 below |
-| `quality` | float | Numeric cost to minimise when `run_obj: quality`; conventionally `0.0` on success |
-| `runhash` | 16 hex digits, *optional* | Fingerprint of the solver's internal work on this instance — see [below](#-the-optional-runhash-field) |
-
-The line may appear anywhere in stdout; everything else on stdout and stderr is ignored (but
-still worth printing — it is what lands in the debug/error logs when a run needs debugging).
-RamParILS stores `status` for reporting but does not interpret it when scoring; it is the
-wrapper's own contract with itself. **If no valid result line is found at all**, RamParILS
-synthesizes one: status `UNKNOWN`, runtime `cutoff_time`, quality `10000000`. `UNKNOWN` results
-are excluded from the persistent cache and logged to the run's error log — the wrapper can, and
-for real crashes should, emit this itself; see below.
-
-### Examples, by solver status vocabulary
-
-A wrapper's `status` values are whatever the underlying solver reports — RamParILS doesn't
-constrain the vocabulary, only how the two special outcomes (success, `UNKNOWN`) are used. Two
-worked families, matching the two example wrappers:
-
-**SMT (`primo_wrapper.py`, via SolverPy's `smt` status plugin)** — success is `sat` / `unsat`;
-`unknown` is a real, cacheable non-success answer distinct from a crash:
-
-```
-#%# RamParIls #%# sat, 1.234500, 0.0, 3f9a1c7b2e6d4085
-#%# RamParIls #%# unsat, 0.087200, 0.0, 9c1e0a2f7b6d5443
-#%# RamParIls #%# unknown, 30.000000, 10000000.0
-#%# RamParIls #%# UNKNOWN, 30.000000, 10000000.0
+```text
+#%# RamParIls #%# <status>, <runtime>, <quality>, <runhash>, <outcome>
 ```
 
-**TPTP/SZS (`eprover_wrapper.py`, via SolverPy's `tptp` status plugin)** — success is `Theorem` /
-`Unsatisfiable` / `Satisfiable` / `CounterSatisfiable` / `ContradictoryAxioms`; `ResourceOut`,
-`Timeout` and `GaveUp` are real non-success answers:
+| Field | Meaning |
+|---|---|
+| `status` | Original solver status for reporting |
+| `runtime` | Measured seconds, including for unsuccessful runs |
+| `quality` | Cost to minimise for `run_obj: quality` |
+| `runhash` | Optional hexadecimal fingerprint of the solver's work |
+| `outcome` | `solved`, `failed` or `timeout` |
 
-```
-#%# RamParIls #%# Theorem, 4.812000, 0.0, 812babf67d10cf3d
-#%# RamParIls #%# Unsatisfiable, 0.930000, 0.0, e74b8847f11fb0e8
-#%# RamParIls #%# ResourceOut, 30.000000, 10000000.0
-#%# RamParIls #%# GaveUp, 30.000000, 10000000.0
-#%# RamParIls #%# UNKNOWN, 30.000000, 10000000.0
-```
-
-Note what both families share: **only a success line carries a `runhash`**, and **every
-non-success line — real or `UNKNOWN` — charges the full `cutoff_time`, never the solver's actual
-elapsed time**. Both are deliberate, not incidental; see the two subsections below.
-
-## ⏱️ PAR1 — a failure must never look cheap
-
-`runtime` on a non-success line must be `cutoff_time`, not whatever time the process actually
-took — including a crash that failed in milliseconds. This is the standard **PAR1** (penalized
-average runtime, ×1) convention: a run scored on `run_obj: runtime` treats a lower number as
-better, so a wrapper that reports a crash's true near-instant runtime makes crashing look like
-the *best* possible outcome, and the search climbs toward configurations that reliably fail fast
-instead of ones that actually solve instances.
-
-```python
-if status in solver.success:
-    runtime = result.get("runtime", cutoff)   # real elapsed time
-else:
-    runtime = cutoff                          # PAR1: always the full budget, however it failed
+```text
+#%# RamParIls #%# Theorem, 1.200000, 0, 3eff6fcf0e4d910d, solved
+#%# RamParIls #%# GaveUp, 0.020000, 10000000, , failed
+#%# RamParIls #%# ResourceOut, 5.000000, 10000000, , timeout
 ```
 
-This was a real bug, not a hypothetical: an early version of `eprover_wrapper.py` reported real
-elapsed time unconditionally, and a batch of invalid parameter values (below) made ~43% of
-evaluations fail near-instantly — all scoring better than genuine solves.
+## ⏱️ PAR-k
+
+With `run_obj: runtime`, a solve costs its measured runtime. Both other outcomes
+cost `penalty * cutoff_time`. At a five-second cutoff, the fast failure above
+costs 5 under PAR1 and 50 under PAR10. The stored runtime stays 0.02 in both
+cases. Adaptive capping uses the same costs. Futell counts solves by outcome
+and schedules using durations. A timeout requires a new run at a longer cutoff.
+
+Older wrappers can emit only the first three or four fields and charge the
+full cutoff for unsuccessful runs. Keep `penalty: 1` with that format.
+For larger penalties RamParILS skips legacy cache entries and requires
+explicit outcomes from the wrapper. Missing or malformed output becomes
+`UNKNOWN` at the cutoff with failure quality 10000000.
 
 ## 🆘 `UNKNOWN` — a genuine crash is not a new status
 
@@ -139,7 +100,7 @@ except (KeyError, OSError, ValueError) as error:
     status, runtime, quality, runhash = "UNKNOWN", cutoff, FAILURE_QUALITY, ""
 else:
     status = result.get("status", "UNKNOWN") if solver.valid(result) else "UNKNOWN"
-    # ... success/PAR1 branch as above ...
+    # ... classify the outcome and report measured time ...
 ```
 
 A genuine solver-reported failure (`ResourceOut`, `GaveUp`, SMT's `unknown`, …) is *not*
@@ -219,34 +180,26 @@ supports: version runhash params
 exit: 1
 ```
 
-## 🧩 Full example — the crash/success branch
-
-The essential shape, distilled from `eprover_wrapper.py`'s `main()`:
+## 🧩 Full example
 
 ```python
 try:
     result = solver.solve(instance, strategy)
+    if not solver.valid(result):
+        raise ValueError("invalid result")
+    status = result["status"]
+    runtime = result["runtime"]
+    outcome = result["outcome"]
+    quality = 0.0 if outcome == "solved" else FAILURE_QUALITY
+    runhash = ""
+    if outcome == "solved" and result.get("runhash") is not None:
+        runhash = f"{result['runhash']:016x}"
 except (KeyError, OSError, ValueError) as error:
     print(f"wrapper error: {error}", file=sys.stderr)
-    status, runtime, quality, runhash = "UNKNOWN", cutoff, FAILURE_QUALITY, ""
-else:
-    valid = solver.valid(result)
-    status = result.get("status", "UNKNOWN") if valid else "UNKNOWN"
-    if status in solver.success:
-        runtime = result.get("runtime", cutoff)
-        quality = 0.0
-        runhash = f", {result['runhash']:016x}"
-    else:
-        runtime = cutoff          # PAR1
-        quality = FAILURE_QUALITY
-        runhash = ""
+    status, runtime, quality, runhash, outcome = "UNKNOWN", cutoff, FAILURE_QUALITY, "", "failed"
 
-print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}{runhash}")
+print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}, {runhash}, {outcome}")
 ```
-
-Three rules, all visible in this shape and all covered above: a crash is `UNKNOWN`, not an
-invented status; every non-success line — crash or genuine failure alike — charges the full
-cutoff; and `runhash` is present if and only if `status` is a success.
 
 ## 💬 Design notes
 

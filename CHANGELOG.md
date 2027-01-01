@@ -9,6 +9,19 @@ they describe what changed rather than what was announced at the time.
 
 ## [Unreleased]
 
+### Changed
+
+- Wrappers can report measured runtime and a fifth outcome field. The cache
+  stores the outcome in a nullable column. Runtime scoring and adaptive
+  capping use the scenario's `penalty` multiplier (default 1). Legacy
+  wrappers remain usable at PAR1. Updated all four example wrappers. Use them with the updated tuner.
+
+- Strategy IDs use FNV-1a 64 over sorted compact UTF-8 JSON of the active
+  configuration, including active defaults. Existing cache rows remain
+  exportable under their old IDs. New evaluations use new keys and will
+  miss legacy entries. Use a fresh cache to keep the two sets separate.
+- `ramparils db` accepts `--prefix` for exported names (default `ram-`).
+
 ### Fixed
 
 - **The algorithm reference names the future-telling options as the scenario

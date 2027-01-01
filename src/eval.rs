@@ -39,7 +39,7 @@ use std::time::Duration;
 use anyhow::Result;
 use crossbeam::channel::{Receiver, Sender, unbounded};
 
-use crate::cache::{Cache, CachedResult};
+use crate::cache::{Cache, CachedResult, Outcome};
 use crate::params::Config;
 
 // ---------------------------------------------------------------------------
@@ -91,6 +91,7 @@ pub struct TaskResult {
     /// Hash of the config (for cache write-back).
     pub hash: u64,
     pub runtime: f64,
+    pub outcome: Option<Outcome>,
     pub quality: f64,
     pub status: String,
     /// Fingerprint of the solver's internal behaviour on this instance;
@@ -146,6 +147,7 @@ struct WorkBatch {
 // ---------------------------------------------------------------------------
 
 pub struct Scheduler {
+    pub(crate) require_outcome: bool,
     work_tx: Sender<WorkBatch>,
     event_tx: Sender<SchedulerEvent>, // used in submit() for cache hits
     event_rx: Receiver<SchedulerEvent>,
@@ -221,7 +223,13 @@ impl Scheduler {
                                 instance_id: *instance_id,
                                 dispatch_time: crate::t(),
                             }));
-                            let Some((runtime, quality, status, runhash)) = run_solver_inner(
+                            let Some(CachedResult {
+                                runtime,
+                                quality,
+                                status,
+                                runhash,
+                                outcome,
+                            }) = run_solver_inner(
                                 &algo,
                                 &batch.config,
                                 batch.hash,
@@ -233,7 +241,8 @@ impl Scheduler {
                                 debug,
                                 &active_process_groups,
                                 &cancelled_neighbors,
-                            ) else {
+                            )
+                            else {
                                 break;
                             };
                             let _ = event_tx.send(SchedulerEvent::Completed(TaskResult {
@@ -242,6 +251,7 @@ impl Scheduler {
                                 instance_id: *instance_id,
                                 hash: batch.hash,
                                 runtime,
+                                outcome,
                                 quality,
                                 status,
                                 runhash,
@@ -267,6 +277,7 @@ impl Scheduler {
             #[cfg(test)]
             submitted_work_batches: AtomicUsize::new(0),
             cutoff_time,
+            require_outcome: false,
             cache_disable,
             debug,
             active_process_groups,
@@ -304,7 +315,10 @@ impl Scheduler {
             let mut missing_indices = Vec::with_capacity(task.instances.len() - hits.len());
 
             for (index, (instance_id, _)) in task.instances.iter().enumerate() {
-                if let Some(cached) = hits.get(instance_id) {
+                if let Some(cached) = hits
+                    .get(instance_id)
+                    .filter(|r| !self.require_outcome || r.outcome.is_some())
+                {
                     n_hits += 1;
                     let _ = self.event_tx.send(SchedulerEvent::Completed(TaskResult {
                         batch_id,
@@ -312,6 +326,7 @@ impl Scheduler {
                         instance_id: *instance_id,
                         hash: task.hash,
                         runtime: cached.runtime,
+                        outcome: cached.outcome,
                         quality: cached.quality,
                         status: cached.status.clone(),
                         runhash: cached.runhash,
@@ -421,7 +436,7 @@ impl Drop for Scheduler {
 /// Matches the grackle wrapper convention: penalty=10_000_000 for unsolved.
 const UNKNOWN_QUALITY: f64 = 10_000_000.0;
 
-/// Invoke the solver and return `(runtime, quality, status, runhash)`.
+/// Invoke the solver and return the unscored observation.
 ///
 /// Command format:
 /// ```text
@@ -429,14 +444,14 @@ const UNKNOWN_QUALITY: f64 = 10_000_000.0;
 /// ```
 /// The solver must print a result line to stdout:
 /// ```text
-/// #%# RamParIls #%# <status>, <runtime>, <quality>[, <runhash>]
+/// #%# RamParIls #%# <status>, <runtime>, <quality>[, <runhash>[, <outcome>]]
 /// ```
 /// where `<status>` is the raw solver status string (e.g. `Theorem`,
 /// `Timeout`, `sat`, `CRASHED`) and the optional `<runhash>` is a hex
 /// fingerprint of the solver's internal behaviour (IDEAS.md item 2) —
 /// present only when the run actually terminated.
 ///
-/// On crash or missing result line, returns `(cutoff_time, 0.0, "UNKNOWN", None)`.
+/// Crashes and missing result lines produce uncacheable UNKNOWN failures.
 ///
 /// # Security note
 /// The algo string is passed to `sh -c` for shell compatibility.
@@ -454,7 +469,7 @@ fn run_solver_inner(
     debug: crate::DebugOptions,
     active_process_groups: &Arc<Mutex<HashMap<libc::pid_t, (u64, usize)>>>,
     cancelled_neighbors: &Arc<Mutex<HashSet<(u64, usize)>>>,
-) -> Option<(f64, f64, String, Option<u64>)> {
+) -> Option<CachedResult> {
     let mut pairs: Vec<(&String, &String)> = config.iter().collect();
     pairs.sort_unstable_by_key(|(k, _)| *k);
     let paramstring = pairs
@@ -475,15 +490,15 @@ fn run_solver_inner(
         cancelled_neighbors,
     );
 
-    let (runtime, quality, status, runhash, result_line) = match output {
+    let (runtime, quality, status, runhash, outcome, result_line) = match output {
         Ok(Some(out)) => {
             let stdout = String::from_utf8_lossy(&out.stdout);
-            let (rt, q, st, rh, rl) = parse_solver_output(&stdout, cutoff_time);
+            let (rt, q, st, rh, outcome, rl) = parse_solver_output(&stdout, cutoff_time);
             if st == "UNKNOWN" {
                 let stderr = String::from_utf8_lossy(&out.stderr);
                 crate::log_crash(&cmd, &stdout, &stderr, out.status.code());
             }
-            (rt, q, st, rh, rl)
+            (rt, q, st, rh, outcome, rl)
         }
         Ok(None) => return None,
         Err(e) => {
@@ -493,6 +508,7 @@ fn run_solver_inner(
                 UNKNOWN_QUALITY,
                 "UNKNOWN".to_string(),
                 None,
+                Some(Outcome::Failed),
                 format!("#%# RamParIls #%# UNKNOWN, {cutoff_time}, {UNKNOWN_QUALITY}"),
             )
         }
@@ -505,7 +521,13 @@ fn run_solver_inner(
         debug.solver,
         &format!("[{:8.2}s] solver: {hash:016x} @ {iname} {result_line}", crate::t()),
     );
-    Some((runtime, quality, status, runhash))
+    Some(CachedResult {
+        runtime,
+        quality,
+        status,
+        runhash,
+        outcome,
+    })
 }
 
 fn run_wrapper_process(
@@ -623,19 +645,19 @@ fn terminate_groups(groups: &[libc::pid_t]) {
     }
 }
 
-fn parse_solver_output(output: &str, cutoff_time: f64) -> (f64, f64, String, Option<u64>, String) {
+fn parse_solver_output(output: &str, cutoff_time: f64) -> (f64, f64, String, Option<u64>, Option<Outcome>, String) {
     for line in output.lines() {
         let rest = match line.strip_prefix("#%# RamParIls #%# ") {
             Some(r) => r,
             None => continue,
         };
 
-        // Format: status, runtime, quality[, runhash]. The optional fourth
+        // Format: status, runtime, quality[, runhash[, outcome]]. The optional fourth
         // field (IDEAS.md item 2) must stay outside quality's split segment,
         // or a wrapper that emits it turns every evaluation into UNKNOWN at
         // cutoff: splitn(3, ',') would leave "<quality>, <runhash>" in the
         // quality segment and parse::<f64>() on that fails silently.
-        let mut parts = rest.splitn(4, ',');
+        let mut parts = rest.split(',');
         let status = parts.next().map(|s| s.trim().to_string());
         let runtime = parts.next().and_then(|s| s.trim().parse::<f64>().ok());
         let quality = parts.next().and_then(|s| s.trim().parse::<f64>().ok());
@@ -647,11 +669,29 @@ fn parse_solver_output(output: &str, cutoff_time: f64) -> (f64, f64, String, Opt
         let runhash = parts.next().and_then(|s| u64::from_str_radix(s.trim(), 16).ok());
 
         if let (Some(st), Some(rt), Some(q)) = (status, runtime, quality) {
-            return (rt.min(cutoff_time), q, st, runhash, line.to_string());
+            let outcome = match parts.next() {
+                None => None,
+                Some(token) => match Outcome::parse(token.trim()) {
+                    Some(value) if parts.next().is_none() => Some(value),
+                    _ => continue,
+                },
+            };
+            if !rt.is_finite() || rt < 0.0 || !q.is_finite() {
+                continue;
+            }
+            let runtime = if outcome.is_some() { rt } else { rt.min(cutoff_time) };
+            return (runtime, q, st, runhash, outcome, line.to_string());
         }
     }
     let fallback = format!("#%# RamParIls #%# UNKNOWN, {cutoff_time}, {UNKNOWN_QUALITY}");
-    (cutoff_time, UNKNOWN_QUALITY, "UNKNOWN".to_string(), None, fallback)
+    (
+        cutoff_time,
+        UNKNOWN_QUALITY,
+        "UNKNOWN".to_string(),
+        None,
+        Some(Outcome::Failed),
+        fallback,
+    )
 }
 
 #[cfg(test)]
@@ -674,7 +714,8 @@ mod tests {
 
     #[test]
     fn parse_ok_line() {
-        let (rt, q, st, rh, raw) = parse_solver_output("some preamble\n#%# RamParIls #%# Theorem, 1.23, 42.0\n", 10.0);
+        let (rt, q, st, rh, _, raw) =
+            parse_solver_output("some preamble\n#%# RamParIls #%# Theorem, 1.23, 42.0\n", 10.0);
         assert!((rt - 1.23).abs() < 1e-9);
         assert!((q - 42.0).abs() < 1e-9);
         assert_eq!(st, "Theorem");
@@ -684,7 +725,7 @@ mod tests {
 
     #[test]
     fn parse_timeout_line() {
-        let (rt, _, st, rh, _) = parse_solver_output("#%# RamParIls #%# Timeout, 5.0, 0.0", 10.0);
+        let (rt, _, st, rh, _, _) = parse_solver_output("#%# RamParIls #%# Timeout, 5.0, 0.0", 10.0);
         assert!((rt - 5.0).abs() < 1e-9);
         assert_eq!(st, "Timeout");
         assert_eq!(rh, None);
@@ -692,7 +733,7 @@ mod tests {
 
     #[test]
     fn parse_ok_line_with_runhash() {
-        let (rt, q, st, rh, raw) = parse_solver_output("#%# RamParIls #%# sat, 1.23, 0.0, 3eff6fcf0e4d910d\n", 10.0);
+        let (rt, q, st, rh, _, raw) = parse_solver_output("#%# RamParIls #%# sat, 1.23, 0.0, 3eff6fcf0e4d910d\n", 10.0);
         assert!((rt - 1.23).abs() < 1e-9);
         assert!((q - 0.0).abs() < 1e-9);
         assert_eq!(st, "sat");
@@ -701,14 +742,25 @@ mod tests {
     }
 
     #[test]
+    fn explicit_outcome_survives_parsing() {
+        let (rt, _, _, rh, outcome, _) =
+            parse_solver_output("#%# RamParIls #%# ok, 5, 0, ffffffffffffffff, solved", 5.0);
+        assert_eq!(rt, 5.0);
+        assert_eq!(rh, Some(u64::MAX));
+        assert_eq!(outcome, Some(Outcome::Solved));
+        let (_, _, status, _, _, _) = parse_solver_output("#%# RamParIls #%# ok, 0.001, 0, , typo", 5.0);
+        assert_eq!(status, "UNKNOWN");
+    }
+
+    #[test]
     fn parse_caps_at_cutoff() {
-        let (rt, _, _, _, _) = parse_solver_output("#%# RamParIls #%# Theorem, 99.9, 0.0", 10.0);
+        let (rt, _, _, _, _, _) = parse_solver_output("#%# RamParIls #%# Theorem, 99.9, 0.0", 10.0);
         assert!((rt - 10.0).abs() < 1e-9);
     }
 
     #[test]
     fn parse_missing_returns_cutoff() {
-        let (rt, q, st, rh, raw) = parse_solver_output("no result here", 5.0);
+        let (rt, q, st, rh, _, raw) = parse_solver_output("no result here", 5.0);
         assert!((rt - 5.0).abs() < 1e-9);
         assert!((q - UNKNOWN_QUALITY).abs() < 1e-9);
         assert_eq!(st, "UNKNOWN");

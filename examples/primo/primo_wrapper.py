@@ -26,7 +26,7 @@ WRAPPER_VERSION = "0.1.0"
 # Features this wrapper answers `--version` with a `supports:` line for, per
 # ramparils-primo-cont/IDEAS.md item 1. "clean" is not implemented yet (the
 # `clean` note under "Lower priority, same protocol").
-SUPPORTS = ["version", "runhash", "params"]
+SUPPORTS = ["version", "outcome", "runhash", "params"]
 
 # Boolean parameters whose solver default is on: primo is told about them only
 # to switch them off.
@@ -240,6 +240,7 @@ def main() -> int:
         result = solver.solve(instance, strategy)
     except (KeyError, OSError, ValueError) as error:
         print(f"primo wrapper error: {error}", file=sys.stderr)
+        outcome = "failed"
         status, runtime, quality, runhash = "UNKNOWN", locals().get("cutoff", 0.0), FAILURE_QUALITY, ""
     else:
         valid = solver.valid(result)
@@ -260,8 +261,11 @@ def main() -> int:
         # unaffected: `valid` is true, it keeps its real name, and stays
         # cached.
         status = result.get("status", "UNKNOWN") if valid else "UNKNOWN"
-        if status in solver.success:
-            runtime = result.get("runtime", cutoff)
+        runtime = result.get("runtime", cutoff) if valid else cutoff
+        outcome = result.get("outcome") if valid else "failed"
+        if not outcome:
+            outcome = "solved" if status in solver.success else "timeout" if status in solver.timeouts else "failed"
+        if outcome == "solved":
             quality = 0.0
             # The runhash is only meaningful for a run that actually produced
             # `--stats` counters. A run with none of the PRIMO_RUNHASH_GEN
@@ -271,16 +275,12 @@ def main() -> int:
             # "identical behaviour" for runs that share nothing but having no
             # data. sat/unsat runs always carry the full counter set, so
             # gating on success sidesteps that case entirely.
-            runhash = f", {result['runhash']:016x}"
+            runhash = f"{result['runhash']:016x}"
         else:
-            # PAR1: charge the full cutoff, not whatever real time elapsed --
-            # a run that fails or crashes quickly must not score better than
-            # one that actually spent the budget solving something.
-            runtime = cutoff
             quality = FAILURE_QUALITY
             runhash = ""
 
-    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}{runhash}")
+    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}, {runhash}, {outcome}")
     return 0
 
 

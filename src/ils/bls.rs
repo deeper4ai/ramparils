@@ -161,12 +161,24 @@ pub(super) fn perturbation(config: Config, strength: usize, space: &ParamSpace, 
     current
 }
 
+impl TaskResult {
+    /// Legacy wrappers already charge PAR1. Never guess a PAR-k outcome from runtime.
+    fn par(&self, k: f64) -> Result<f64> {
+        match self.outcome {
+            Some(crate::cache::Outcome::Solved) => Ok(self.runtime),
+            Some(_) => Ok(k * self.cutoff),
+            None if k == 1.0 => Ok(self.runtime),
+            None => anyhow::bail!("PAR-k requires an explicit wrapper outcome"),
+        }
+    }
+}
+
 /// Persist one solver result to the cache, if it's eligible to be.
 /// `UNKNOWN` is excluded deliberately: a run that concluded nothing should
 /// not be served back to a later config as if it had.
 fn cache_result(cache: &mut Cache, r: &TaskResult) -> Result<()> {
     if r.cacheable && r.status != "UNKNOWN" {
-        cache.put(
+        cache.put_outcome(
             r.hash,
             r.instance_id,
             r.runtime,
@@ -174,6 +186,7 @@ fn cache_result(cache: &mut Cache, r: &TaskResult) -> Result<()> {
             &r.status,
             r.cutoff,
             r.runhash,
+            r.outcome,
         )?;
     }
     Ok(())
@@ -474,7 +487,7 @@ impl NeighbourRound {
                 continue;
             }
 
-            self.accumulate(ctx.options, nid, &result);
+            self.accumulate(ctx.options, nid, &result)?;
 
             if self.check_capping(ctx, batch_id, nid, incumbent_score, n_instances) {
                 continue;
@@ -511,21 +524,23 @@ impl NeighbourRound {
         }
     }
 
-    fn accumulate(&mut self, options: &IlsOptions, nid: usize, result: &TaskResult) {
-        self.runtimes[nid].push(result.runtime);
+    fn accumulate(&mut self, options: &IlsOptions, nid: usize, result: &TaskResult) -> Result<()> {
+        let runtime = result.par(options.penalty)?;
+        self.runtimes[nid].push(runtime);
         self.qualities[nid].push(result.quality);
         if let Some(h) = result.runhash {
             self.runhashes[nid] ^= h;
             self.runhash_ns[nid] += 1;
         }
         let val = match options.run_obj {
-            RunObjective::Runtime => result.runtime,
+            RunObjective::Runtime => runtime,
             RunObjective::Quality => result.quality,
         };
         self.partial[nid] += val;
         if let Some(trackers) = self.trackers.as_mut() {
-            trackers[nid].record(result.instance_id, result.runtime);
+            trackers[nid].record_result(result.instance_id, result.runtime, result.outcome);
         }
+        Ok(())
     }
 
     fn tracker_score(&self, nid: usize) -> Option<f64> {
@@ -884,7 +899,7 @@ impl SingleConfigCollector {
                 continue;
             }
 
-            self.accumulate(ctx.options, &result);
+            self.accumulate(ctx.options, &result)?;
 
             if self.check_capping(ctx, incumbent_score)? {
                 return Ok(());
@@ -916,21 +931,23 @@ impl SingleConfigCollector {
         }
     }
 
-    fn accumulate(&mut self, options: &IlsOptions, result: &TaskResult) {
+    fn accumulate(&mut self, options: &IlsOptions, result: &TaskResult) -> Result<()> {
+        let runtime = result.par(options.penalty)?;
         let val = match options.run_obj {
-            RunObjective::Runtime => result.runtime,
+            RunObjective::Runtime => runtime,
             RunObjective::Quality => result.quality,
         };
         self.partial_sum += val;
-        self.runtimes.push(result.runtime);
+        self.runtimes.push(runtime);
         self.qualities.push(result.quality);
         if let Some(h) = result.runhash {
             self.runhash ^= h;
             self.runhash_n += 1;
         }
         if let Some(tracker) = self.tracker.as_mut() {
-            tracker.record(result.instance_id, result.runtime);
+            tracker.record_result(result.instance_id, result.runtime, result.outcome);
         }
+        Ok(())
     }
 
     /// Same budget test as `NeighbourRound::check_capping`; see there.
