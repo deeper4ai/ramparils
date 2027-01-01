@@ -1,5 +1,19 @@
 # RamParILS — Completed Work
 
+## Portable SQLite measurements and PAR-k
+
+- The fifth wrapper field distinguishes `solved`, `failed` and `timeout`.
+  Preserve elapsed runtime. The runtime objective and adaptive capping apply
+  `penalty` at scoring time. Legacy wrapper-charged PAR1 remains supported.
+- Cache adaptation retries timeouts and ambiguous unknowns at larger cutoffs.
+  Shorter synthetic timeouts drop the original runhash. Checkpoints count
+  explicit solves independently of runtime.
+- Hash the active assignment including defaults using FNV-1a 64 over sorted
+  compact UTF-8 JSON. Export names default to `ram-` with configurable prefix.
+  The original row IDs remain available for export.
+- See docs/reference/protocol.md for the current contract. Earlier PAR1-only
+  wrapper notes below describe the legacy protocol.
+
 Archive of finished implementation work and established conventions, split out of
 `TODO.md` (2026-08-21) so the active list stays short. Nothing here is a task to pick
 up — see `TODO.md` for what's still open.

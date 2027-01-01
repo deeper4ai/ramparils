@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 WRAPPER_VERSION = "0.1.0"
-SUPPORTS = ["version", "runhash", "params", "clean"]
+SUPPORTS = ["version", "runhash", "outcome", "params", "clean"]
 
 BINARY = os.environ.get("SOLVER_BINARY", "mysolver")  # FILL IN
 MEMORY_MB = int(os.environ.get("SOLVER_MEMORY_MB", "4096"))
@@ -130,7 +130,7 @@ def limit_memory() -> None:
     resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
 
 
-def solve(instance: str, cutoff: float, opts: list[str]) -> tuple[str, float, float, str]:
+def solve(instance: str, cutoff: float, opts: list[str]) -> tuple[str, float, float, str, str]:
     cmd = solver_command(instance, cutoff, opts)
     start = time.monotonic()
     proc = subprocess.Popen(
@@ -146,15 +146,16 @@ def solve(instance: str, cutoff: float, opts: list[str]) -> tuple[str, float, fl
     except subprocess.TimeoutExpired:
         os.killpg(proc.pid, signal.SIGKILL)
         proc.communicate()
-        return "Timeout", cutoff, FAILURE_QUALITY, ""  # a real timeout: cacheable
+        return "Timeout", cutoff, FAILURE_QUALITY, "", "timeout"
     elapsed = time.monotonic() - start
     status, stats = parse_output(stdout)
     if status == "UNKNOWN":
         print(f"wrapper: no status, exit {proc.returncode}\n{stdout[-2000:]}\n{stderr[-2000:]}", file=sys.stderr)
     if status in SUCCESS:
         rh = runhash(stats)
-        return status, min(elapsed, cutoff), 0.0, f", {rh}" if rh else ""
-    return status, cutoff, FAILURE_QUALITY, ""  # PAR1 for every non-success
+        return status, elapsed, 0.0, rh or "", "solved"
+    outcome = "timeout" if status.lower() == "timeout" else "failed"
+    return status, elapsed, FAILURE_QUALITY, "", outcome
 
 
 def parse_parameters(args: list[str]) -> dict[str, str]:
@@ -209,11 +210,11 @@ def main() -> int:
     try:
         cutoff = float(argv[1])
         opts = build_options(parse_parameters(argv[2:]))
-        status, runtime, quality, rh = solve(instance, cutoff, opts)
+        status, runtime, quality, rh, outcome = solve(instance, cutoff, opts)
     except (OSError, ValueError, KeyError, IndexError) as error:
         print(f"wrapper error: {error}", file=sys.stderr)
-        status, runtime, quality, rh = "UNKNOWN", cutoff, FAILURE_QUALITY, ""
-    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}{rh}")
+        status, runtime, quality, rh, outcome = "UNKNOWN", cutoff, FAILURE_QUALITY, "", "failed"
+    print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}, {rh}, {outcome}")
     return 0
 
 

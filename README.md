@@ -1,5 +1,10 @@
 # 🐏 RamParILS
 
+**On main (unreleased)** the [wrapper protocol](docs/reference/protocol.md)
+records measured runtime and explicit outcomes. Set `run_obj: runtime` and
+`penalty: 10` for PAR10. [Cache sharing](docs/usage/cli.md#sharing-a-cache)
+with SolverPy is optional. Standalone runs need no SolverPy installation.
+
 **📖 Documentation: https://deeper4ai.github.io/ramparils/**
 
 > Give it a parameter space, a set of instances, and a time budget. Get back a

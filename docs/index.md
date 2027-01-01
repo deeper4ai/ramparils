@@ -1,5 +1,9 @@
 # 🐏 RamParILS
 
+**On main (unreleased)** use [explicit outcomes](reference/protocol.md)
+for PAR-k and [portable SQLite caches](usage/cli.md#sharing-a-cache).
+Build the CLI and Python extension from matching sources.
+
 A parallel Rust rewrite of [ParamILS](https://www.cs.ubc.ca/labs/algorithms/Projects/ParamILS/) —
 automated algorithm configuration via Iterated Local Search.
 

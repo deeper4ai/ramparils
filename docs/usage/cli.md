@@ -291,3 +291,28 @@ When `debug_log` is configured, the final YAML mapping is also written there.
 Every improved incumbent is recorded in the log with `hash=<hash>` followed
 by its complete YAML configuration. The hash identifies the active
 configuration used by the evaluation cache.
+
+
+## Sharing a cache
+
+Standalone runs choose their own `cache_db`. Use a separate file for each
+solver build, domain, wrapper and benchmark version. Grackle supplies
+`solverpy_db/sqlite/ramparils-<fingerprint>.db` and a list of problem paths
+relative to the benchmark root. RamParILS operates on paths and parameters
+without resolving SolverPy strategy IDs. Grackle owns the extra metadata
+table. To inspect a Grackle file, run this query in SQLite.
+
+```sql
+SELECT fingerprint, description FROM environment;
+```
+
+The description covers runner settings, the parameter domain and the solver
+digest when available. Choose a new database when problem contents or
+wrapper semantics change. The runtime penalty can change between runs.
+Rows with explicit outcomes retain the original measurement.
+
+Strategy names default to `ram-` plus 16 lowercase hex digits. The hash is
+FNV-1a 64 of a compact, key-sorted UTF-8 JSON object with string values.
+Include active defaults and omit inactive parameters. SQLite represents
+the same bits in a signed integer. The export option `--prefix` only changes
+names. Older IDs remain exportable and are never automatically rewritten.

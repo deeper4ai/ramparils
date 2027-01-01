@@ -93,8 +93,9 @@ fidelity F, the current scheduler can approximately evaluate `ceil(W/F)` differe
 once. Increasing F therefore uses more workers on instances of the same neighbor and reduces
 speculative work on neighbors that may become irrelevant after the first improving move.
 
-Fidelity always uses the first F entries in the supplied instance list. The list is not shuffled,
-so its early prefixes should be reasonably representative of the complete training set.
+Fidelity uses the first F instances after the initial shuffle
+(`instance_shuffle: true`, seed 0 by default). Set `instance_shuffle: false`
+to preserve the supplied order. Choose representative prefixes in that case.
 
 A score is only meaningful relative to the prefix it was measured on — different fidelities are
 different objective functions, and comparing across them is meaningless. Two configurations
@@ -149,11 +150,11 @@ Costs never go down, so passing that budget *proves* the final mean exceeds the 
 therefore exact — it never discards a configuration that would have been accepted — and it fires at
 the earliest point where the proof exists.
 
-**Pick the multiplier against the objective's ceiling, not in the abstract.** Under a runtime
-objective no instance is charged more than `cutoff_time`, so with `B = bound_multiplier ×
-incumbent_score` and `C = cutoff_time`, capping cannot fire at all unless `B < C`, and when it can,
-no cap is possible before `B / C` of the instance set — spending a budget of `B·N` takes at least
-that many instances. With an incumbent of 0.478 at a 1 s cutoff, multiplier 2.0 gives `B/C = 0.96`:
+**Choosing the multiplier.** Under PAR-k, a solve costs its measured runtime
+and every failure or timeout costs `C = penalty × cutoff_time`. With
+`B = bound_multiplier × incumbent_score`, capping requires `B < C` and
+cannot fire before fraction `B / C` of the set. The following examples use
+PAR1. With an incumbent of 0.478 at a 1 s cutoff, multiplier 2.0 gives `B/C = 0.96`:
 nothing is pruned before 96% of the set, which is indistinguishable from `pruning: false`. The same
 2.0 at a 10 s cutoff with an incumbent of 2.95 gives 0.59 and prunes normally. Express the intent as
 a fraction of the ceiling and the multiplier follows.
@@ -214,6 +215,12 @@ time: every virtual worker has to individually accumulate `futell_checkpoint × 
 of assigned work before the checkpoint matures, and the supply of real results feeding that is capped
 by real `cores:` — doubling `futell_cores` roughly doubles how many real results are needed,
 and so how long maturity actually takes.
+
+The replay schedules measured time. It counts solves by outcome, with a
+runtime comparison only for legacy wrappers. When an incumbent finishes
+before the horizon, its final unsolved count supplies the reference.
+Changing the PAR multiplier changes runtime scoring independently of the
+checkpoint's solved count.
 
 A checkpoint rejection is counted in the run summary's `futell_rejected`, separate from
 `capped` (above) — unlike a capped score, a rejected neighbour leaves no "the good one might have

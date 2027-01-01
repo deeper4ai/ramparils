@@ -28,10 +28,10 @@ each other.
 
 **Checkpoint** (see also: *future-telling*)
 An early, simulated read of a neighbour's progress, taken at
-`future_telling_checkpoint × cutoff_time` of virtual replay time across `future_telling_cores`
+`futell_checkpoint × cutoff_time` of virtual replay time across `futell_cores`
 virtual workers. Scored as a count: how many of the round's instances are *not yet confirmed
 solved* (explicit outcome, or `runtime < cutoff_time` for legacy wrappers) by that horizon — lower is better, like every other score in
-RamParILS. Only computed once the round's instance count exceeds `future_telling_cores`; below
+RamParILS. Only computed once the round's instance count exceeds `futell_cores`; below
 that, every virtual worker sits idle and the checkpoint can never mature before the real
 evaluation is already complete, so nothing is built at all.
 
@@ -54,7 +54,7 @@ Conditional parameters that are inactive are omitted from the solver command lin
 **Cutoff time** (`cutoff_time`)
 The per-run time limit in seconds passed to the target algorithm.
 The solver wrapper is expected to respect this limit and report `TIMEOUT` if reached.
-Adaptive capping uses this as the ceiling for individual run runtimes.
+Under PAR-k, the per-instance penalty is k times this cutoff.
 
 ---
 
@@ -99,9 +99,9 @@ exploration.
 ---
 
 **Future-telling** (see also: *checkpoint*, *adaptive capping*)
-An opt-in (`future_telling: true`), heuristic early rejection of a BLS neighbour: while its real
+An opt-in (`futell: true`), heuristic early rejection of a BLS neighbour: while its real
 per-instance results stream in, a simulated N-worker replay is checkpointed at
-`future_telling_checkpoint × cutoff_time`, and the neighbour is rejected outright once that
+`futell_checkpoint × cutoff_time`, and the neighbour is rejected outright once that
 checkpoint is significantly worse than the incumbent's own. Unlike adaptive capping, this is not a
 proof — it can reject a configuration that would have gone on to win — which is why it defaults to
 off. See [Algorithm](algorithm.md#future-telling).
@@ -164,7 +164,8 @@ neighbours in parallel.
 
 **Objective**
 What the tuner is trying to optimise.
-`run_obj: runtime` minimises the mean (or median) solver runtime across instances;
+`run_obj: runtime` aggregates PAR-k costs. A solve costs its measured runtime.
+Failures and timeouts cost `penalty × cutoff_time` (default multiplier 1).
 `run_obj: quality` minimises the mean (or median) numeric cost returned by the solver.
 See also: *overall objective*.
 

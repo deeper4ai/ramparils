@@ -1,5 +1,10 @@
 # 🐍 Python API
 
+For PAR10 use `scenario.update(run_obj="runtime", penalty=10)` with a
+five-field wrapper. Use the same `cache_db` and problem paths as the CLI
+to [share measurements](cli.md#sharing-a-cache). The extension and CLI
+must both support outcomes. Rebuild both when upgrading from 0.3.0.
+
 ```python
 import ramparils
 ```

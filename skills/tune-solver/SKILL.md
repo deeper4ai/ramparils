@@ -108,7 +108,8 @@ initial_config_file: "start.yaml"     # the anchor strategy, translated into the
 cutoff_time: 5.0
 tuner_timeout: 43200                  # 12 h; see "budget" below
 
-run_obj: runtime                      # wrapper reports PAR1 runtime
+run_obj: runtime                      # measured runtime plus explicit outcome
+penalty: 1                            # use 10 for PAR10
 overall_obj: mean
 
 approach: basic                       # every candidate scored on every instance

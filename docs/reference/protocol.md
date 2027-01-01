@@ -152,7 +152,8 @@ instead of failing to launch. The wrapper must:
 | `supports` keyword | Means the wrapper also |
 |---|---|
 | `version` | answers `--version` per this section (required) |
-| `runhash` | emits the optional fourth field on success lines |
+| `runhash` | supplies a hash on solves when available, leaving field four empty otherwise |
+| `outcome` | emits measured runtime and the fifth field for PAR-k |
 | `params` | answers `--params [-name value ...]` — prints the resolved solver command line for a given parameter set, and exits without running anything; useful for inspecting what a configuration actually resolves to |
 
 RamParILS logs the whole `--version` block once, at startup, separated from the per-instance
@@ -166,7 +167,7 @@ Reference implementation (`primo_wrapper.py`):
 $ primo_wrapper.py --version
 primo_wrapper.py 0.3.0
 primo 0.1.0 (git b3c4188)
-supports: version runhash params
+supports: version runhash outcome params
 ```
 
 With the solver unreachable — the wrapper still prints the full block, but exits non-zero, so
@@ -176,7 +177,7 @@ RamParILS refuses to start rather than running for hours against a solver that w
 $ primo_wrapper.py --version; echo "exit: $?"
 primo_wrapper.py 0.3.0
 primo MISSING
-supports: version runhash params
+supports: version runhash outcome params
 exit: 1
 ```
 

@@ -1,6 +1,6 @@
 ---
 name: tune-solver-wrapper
-description: Write or review a RamParILS solver wrapper - the program that turns `-name value` parameters into a solver command line, runs it with limits, and prints the `#%# RamParIls #%#` result line. Covers PAR1, the UNKNOWN crash status, runhash, `--version`/`--params`/`--clean`, defaults for inactive conditional parameters, process cleanup and determinism. Use when wrapping a new solver for tuning or debugging a wrapper.
+description: Write or review a RamParILS solver wrapper - the program that turns `-name value` parameters into a solver command line, runs it with limits, and prints the `#%# RamParIls #%#` result line. Covers PAR-k, the UNKNOWN crash status, runhash, `--version`/`--params`/`--clean`, defaults for inactive conditional parameters, process cleanup and determinism. Use when wrapping a new solver for tuning or debugging a wrapper.
 ---
 
 # RamParILS solver wrapper
@@ -20,15 +20,14 @@ are omitted), in alphabetical order.
 **Result line** on stdout, exactly once:
 
 ```
-#%# RamParIls #%# <status>, <runtime>, <quality>[, <runhash>]
+#%# RamParIls #%# <status>, <runtime>, <quality>, <runhash>, <outcome>
 ```
 
 Rules, each of which was a real bug once:
 
-1. **PAR1**: any non-success — timeout, give-up, crash — reports
-   `runtime = cutoff`, never the real elapsed time. A wrapper that reported a
-   crash's true 0.01 s made crashing the best possible outcome, and the search
-   climbed toward configurations that fail fast.
+1. Report elapsed time and `solved`, `failed` or `timeout`. RamParILS charges
+   `penalty × cutoff_time` for both unsuccessful outcomes. Legacy three-
+   and four-field wrappers must charge the full cutoff themselves under PAR1.
 2. **`UNKNOWN` for wrapper-side failure**: solver missing, bad argument,
    exception before the solver ran, unparsable output. RamParILS logs
    `UNKNOWN` to the error log and keeps it **out of the cache**. An invented
@@ -38,15 +37,15 @@ Rules, each of which was a real bug once:
    `GaveUp`, SMT `unknown`): they are facts about the configuration and are
    cached.
 4. **`runhash` only on success lines**: 16 lowercase hex digits, a hash of
-   the solver's own deterministic search counters. Omit the field (not an
-   empty value) otherwise — hashing an empty statistics block gives a constant
+   the solver's own deterministic search counters. Leave field four empty otherwise.
+   Hashing an empty statistics block gives a constant
    that looks like "identical behaviour". Exclude counters that wobble between
    identical runs (for E: subsumption and term-bank counts). See
    `tune-solver-analysis` for what it is used for.
 
 **`--version`**: print the wrapper's name and version, then the solver's own
 `--version` output verbatim (or `<solver> MISSING`), then
-`supports: version [runhash] [params] [clean]`. Exit non-zero if the solver
+`supports: version [runhash] outcome [params] [clean]`. Exit non-zero if the solver
 cannot be reached — RamParILS refuses to start, which is the point: a run
 once spent 24 h against a binary that was not on `PATH`, every evaluation
 quietly "timing out". If the solver's version string does not identify the
@@ -82,8 +81,8 @@ dropped — for short, comparable strategy names.
 - **Limits**: enforce the cutoff from outside the solver (process timeout,
   then kill the whole process group). A solver's own timeout that prints a
   normal-looking `unknown` and exits 0 is indistinguishable from a real
-  `unknown`, which is cached and never recomputed at a longer cutoff — report
-  a timeout as a timeout. Apply a memory limit (`RLIMIT_AS`, or `ulimit -Sv`)
+  `unknown`. Report a detected timeout explicitly. RamParILS retries
+  ambiguous unknowns at a larger cutoff. Apply a memory limit (`RLIMIT_AS`, or `ulimit -Sv`)
   and make it overridable by an environment variable.
 - **Reap children**: start the solver in its own session/process group and
   kill the group on timeout. Leaked solver processes from tuning runs
@@ -115,12 +114,13 @@ solver = E(f"T{round(cutoff)}-M{mem_giga}", binary=binary)
 result = solver.solve(instance, strategy)       # strategy = build_options(...) as one string
 valid = solver.valid(result)
 status = result.get("status", "UNKNOWN") if valid else "UNKNOWN"
-if status in solver.success:
-    runtime, quality = result.get("runtime", cutoff), 0.0
-    runhash = f", {result['runhash']:016x}"
-else:
-    runtime, quality, runhash = cutoff, 10_000_000.0, ""
-print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}{runhash}")
+outcome = result["outcome"] if valid else "failed"
+runtime = result.get("runtime", cutoff)
+quality = 0.0 if outcome == "solved" else 10_000_000.0
+runhash = ""
+if outcome == "solved" and result.get("runhash") is not None:
+    runhash = f"{result['runhash']:016x}"
+print(f"#%# RamParIls #%# {status}, {runtime:.6f}, {quality:.1f}, {runhash}, {outcome}")
 ```
 
 solverpy limit strings take whole seconds; reject a fractional cutoff rather
