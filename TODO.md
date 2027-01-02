@@ -567,3 +567,42 @@ Open questions before implementing:
 - Evaluate against plain FocusedILS at small `initial_fidelity` on a real
   scenario before making it a default; log each bonus (configuration, number of
   runs, score before and after).
+
+# Proposed — a debug log that carries the whole search path (2027-01-01)
+
+## ⬜ Log each path configuration's hash and solved count
+
+Drawing a run's timeline (solved count along the search path, best so far,
+union of the path) currently needs the result cache as well as the debug log,
+plus a replay of the parameter changes, because the log leaves out three
+things:
+
+- **BLS steps carry no identity or count.** `ils: bls improvement neighbor=N
+  score=S (was W)` and `ils: bls arguments: ...` give the score and the change
+  but not the new configuration's hash nor its solved count. Add
+  `hash=... n=solved/evaluated` (as `new incumbent` already has) to the
+  improvement line.
+- **The perturbed configuration is not logged.** After `ils: perturbation
+  strength=K` (and after a restart) the log has neither the perturbed
+  configuration's hash nor its changes from the home base, so a descent that
+  ends in a rejected local optimum cannot be reconstructed from the log; today
+  it is guessed by matching the cache. Log `hash=...` and the changes from the
+  home base, the same shape as `new home base ... changes: ...`.
+- **A rejected local optimum has no hash.** `ils: bls local optimum score=S`
+  should carry `hash=... n=solved/evaluated` whether or not it becomes the home
+  base.
+
+Also worth adding, since the search already has the per-instance results:
+
+- a running **path union** on every accepted step and incumbent
+  (`union=U/evaluated`): the number of instances solved by any configuration
+  accepted so far, the measure a portfolio built from the run would get;
+- the instance count each `n=` is taken over, when it differs from the run's
+  instance set (FocusedILS fidelity), so counts at different fidelities are not
+  compared by mistake;
+- the search start time as an absolute timestamp in the `starting approach`
+  line, so that runs embedded in a longer process (log times relative to the
+  process) line up without subtracting an offset.
+
+With these, one pass over the debug log gives the whole timeline; the cache is
+needed only for per-instance detail.
